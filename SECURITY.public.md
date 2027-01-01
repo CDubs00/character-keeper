@@ -113,17 +113,16 @@ treat it as a starting point, not a guarantee.
 
 - **Enforced by default** (as of the pre-multiplayer audit). Set
   `CSP_ENFORCE=false` to fall back to Report-Only for debugging. The enforced
-  policy keeps `'unsafe-inline'` in `script-src`/`style-src` (React inline styles
-  and CRA's inlined runtime chunk), so enforcing does not break the app — it just
-  stops being advisory.
+  policy keeps `'unsafe-inline'` in `script-src`/`style-src` (React inline
+  styles), so enforcing does not break the app — it just stops being advisory.
 - Directives are `'self'` plus app-origin assets only — no CDN. `img-src`
   allows `data:`/`blob:`; `font-src` is `'self'` + `data:` (fonts are
   self-hosted; Google Fonts is intentionally omitted); `worker-src` allows
   `blob:` for dice-box's physics worker; `object-src 'none'`,
   `frame-ancestors 'none'`, `base-uri 'self'`.
-- `CSP_INLINE_SCRIPT=false` drops `'unsafe-inline'` from `script-src` once the
-  frontend is rebuilt with `INLINE_RUNTIME_CHUNK=false` (removes CRA's inlined
-  runtime chunk). Verify in report-only first.
+- `CSP_INLINE_SCRIPT=false` drops `'unsafe-inline'` from `script-src`. The
+  frontend has been built with Vite since 2027-01-01, and Vite emits no inline
+  `<script>`, so no rebuild flag is needed. Verify in report-only first.
 - `'wasm-unsafe-eval'` is present for dice-box's WebAssembly physics worker —
   this is the standard allowance for WASM and is narrower than `'unsafe-eval'`.
 - `upgrade-insecure-requests` is **deliberately removed** from Helmet's CSP

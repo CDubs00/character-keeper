@@ -875,7 +875,7 @@ const REACT_ATTR_RENAMES = {
 // Dev-only warning so an attribute used by an existing bundle that we didn't
 // list (e.g. on a system we didn't audit) surfaces immediately instead of
 // breaking silently. Production stays quiet.
-const __isDev = typeof process !== 'undefined' && process.env && process.env.NODE_ENV !== 'production';
+const __isDev = import.meta.env.DEV;
 
 // ── DOMPurify: pre-walker HTML sanitization ────────────────────────────────
 // Bundle hardening #2: before bundle HTML reaches DOMParser, run it through

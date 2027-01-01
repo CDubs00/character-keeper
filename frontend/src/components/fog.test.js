@@ -1,9 +1,9 @@
 // Unit tests for stripFog — the pure function that produces the text a
 // read-tier PLAYER would receive: fogged ||…|| spans removed entirely, wiki
-// links flattened to their display text. It is UNWIRED today (worlds are
-// owner-only); this test locks its behavior in NOW so §7 can bolt it onto the
-// player-read path with confidence. If this ever regresses, a fogged secret
-// could leak to a player — so the "dropped whole" guarantee is the key assertion.
+// links kept as authored. The live server copy is backend/loreAccess.js (wired
+// since §4.8); keep both test files in step. If this ever regresses, a fogged
+// secret could leak to a player — so the "dropped whole" guarantee is the key
+// assertion.
 
 import { stripFog } from './fog';
 
@@ -27,17 +27,20 @@ describe('stripFog', () => {
     expect(stripFog('||a|| middle ||b|| end')).toBe(' middle  end');
   });
 
-  test('flattens a wiki link to its name', () => {
-    expect(stripFog('Ask [[Durnan]] about it.')).toBe('Ask Durnan about it.');
+  // Links are PRESERVED for players (Wave C, 2026-07-26): an unfogged link is
+  // meant to be followed, and canSee gates its target. Mirrors
+  // backend/loreAccess_test.js section 7.
+  test('keeps an unfogged wiki link as authored', () => {
+    expect(stripFog('Ask [[Durnan]] about it.')).toBe('Ask [[Durnan]] about it.');
   });
 
-  test('flattens a piped wiki link to its display text', () => {
-    expect(stripFog('Domains: [[Life Domain|Light]].')).toBe('Domains: Light.');
+  test('keeps a piped wiki link as authored', () => {
+    expect(stripFog('Domains: [[Life Domain|Light]].')).toBe('Domains: [[Life Domain|Light]].');
   });
 
   test('handles fog and links together', () => {
     expect(stripFog('[[Durnan]] hides ||the key|| well'))
-      .toBe('Durnan hides  well');
+      .toBe('[[Durnan]] hides  well');
   });
 
   test('an unmatched || opener stays literal (nothing vanishes mid-type)', () => {

@@ -331,13 +331,15 @@ Run the backend and frontend in two terminals:
 # Backend (defaults to port 3001)
 npm install && npm start
 
-# Frontend dev server (port 3000)
+# Frontend dev server (Vite, port 3000)
 cd frontend && npm install && npm start
 ```
 
-There's no CRA proxy. In dev the frontend talks to the backend through two env vars:
+There's no dev-server proxy. In dev the frontend talks to the backend through two env vars:
 
-- Frontend: `REACT_APP_API_URL=http://localhost:3001`
+- Frontend: `VITE_API_URL=http://localhost:3001` (Vite only exposes variables
+  that start with `VITE_`; this was `REACT_APP_API_URL` before the move off
+  Create React App)
 - Backend: `CORS_ORIGINS=http://localhost:3000` (so the dev server can send
   session cookies)
 
@@ -347,6 +349,8 @@ For a production-style run, build the frontend first, then bring up the containe
 cd frontend && npm run build
 docker compose up -d --build
 ```
+
+Frontend tests: `cd frontend && npm test` (Vitest).
 
 ## Security
 

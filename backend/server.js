@@ -1556,12 +1556,12 @@ app.set('trust proxy', TRUST_PROXY_HOPS);
 //                             come back clean against your real bundles, and
 //                             after the bundle-hardening pass (attribute
 //                             allowlist / DOMPurify / off-origin blocking) lands.
-//   CSP_INLINE_SCRIPT=false → drop 'unsafe-inline' from scriptSrc. Set this only
-//                             after rebuilding the frontend with
-//                             INLINE_RUNTIME_CHUNK=false (that env removes CRA's
-//                             inlined runtime <script>, which is the only reason
-//                             scriptSrc needs 'unsafe-inline' today). Verify in
-//                             report-only first, then enforce.
+//   CSP_INLINE_SCRIPT=false → drop 'unsafe-inline' from scriptSrc. The frontend
+//                             is built with Vite (since 2027-01-01), which
+//                             emits NO inline <script> — the old reason for
+//                             'unsafe-inline' (CRA's inlined runtime chunk) is
+//                             gone, so no rebuild flag is needed. Still verify
+//                             with CSP_ENFORCE=false (report-only) first.
 //
 // styleSrc keeps 'unsafe-inline' permanently: this app uses React inline styles
 // throughout plus an injected <style> for bundle themes, which can't be nonce'd
@@ -1569,13 +1569,14 @@ app.set('trust proxy', TRUST_PROXY_HOPS);
 // scriptSrc equivalent, so that's an acceptable resting state.
 // Default ON (enforced). Set CSP_ENFORCE=false to fall back to Report-Only for
 // debugging. The enforced CSP keeps 'unsafe-inline' in scriptSrc/styleSrc (see
-// below), so enforcing it does not break CRA's inlined runtime or React inline
-// styles — it just stops being advisory.
+// below), so enforcing it does not break React inline styles — it just stops
+// being advisory.
 const cspEnforce      = process.env.CSP_ENFORCE !== 'false';
 const cspInlineScript = process.env.CSP_INLINE_SCRIPT !== 'false'; // default: allow
 // scriptSrc components:
 //   'self'              — our own bundled JS
-//   'unsafe-inline'     — gated by CSP_INLINE_SCRIPT (CRA's inlined runtime chunk)
+//   'unsafe-inline'     — gated by CSP_INLINE_SCRIPT (left on by default; the
+//                         Vite build itself needs none, see above)
 //   'wasm-unsafe-eval'  — required by dice-box. It uses ammo.js, a WebAssembly
 //                         port of Bullet physics, and WebAssembly compilation is
 //                         governed by script-src. This is NOT the broad
