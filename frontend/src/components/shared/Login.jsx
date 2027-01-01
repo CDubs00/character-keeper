@@ -1,22 +1,72 @@
-import React, { useState, useRef } from 'react';
+// Login.jsx — the sign-in page (ux-playbook round, step 8).
+//
+// No box: the "Keep" title, one line, two fields and one filled button sit on
+// the page itself. Errors appear under the field they're about. A wrong
+// password clears that field and puts the cursor back in it. The fields carry
+// autocomplete hints so password managers fill them, and it's a real <form>,
+// so Enter submits.
+
+import React, { useState, useRef, useEffect } from 'react';
+import { EyeIcon, EyeOffIcon } from './Icons';
+
+// Shake the form once to say "that didn't work" (skipped for reduced motion in CSS).
+export function shake(form) {
+  if (!form) return;
+  form.classList.remove('shake');
+  void form.offsetWidth;   // restart the animation
+  form.classList.add('shake');
+}
+
+// Read the server's error without assuming the reply is JSON (a rate-limit
+// reply or a proxy error page may not be).
+export async function readError(res, fallback) {
+  try { const data = await res.json(); return data?.error || fallback; } catch { return fallback; }
+}
+
+// A password field with the show/hide eye. `show` is shared by the caller so
+// Setup's two boxes show and hide together.
+export function PasswordField({ id, inputRef, value, onChange, show, onToggle, autoComplete, onKeyDown, onKeyUp, invalid }) {
+  return (
+    <div className="ck-field">
+      <input ref={inputRef} id={id} type={show ? 'text' : 'password'} value={value} autoComplete={autoComplete}
+        onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} onKeyUp={onKeyUp}
+        aria-invalid={invalid || undefined} aria-describedby={`${id}-say`} />
+      {onToggle && (
+        <button type="button" className="ck-icon-btn" onClick={onToggle} aria-pressed={show}
+          aria-label={show ? 'Hide password' : 'Show password'} title={show ? 'Hide password' : 'Show password'}>
+          {show ? <EyeOffIcon size={17} /> : <EyeIcon size={17} />}
+        </button>
+      )}
+    </div>
+  );
+}
 
 export default function Login({ onLogin }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [show,     setShow]     = useState(false);
+  const [error,    setError]    = useState(null);   // { at: 'user' | 'pw', text }
+  const [caps,     setCaps]     = useState(false);
+  const [loading,  setLoading]  = useState(false);
+  const formRef = useRef(null);
+  const userRef = useRef(null);
   const passwordRef = useRef(null);
 
-  // Clear the rejected password and drop the cursor back into the field so the
-  // user can retype immediately. Deferred a tick so it runs after React has
-  // re-rendered the now-empty input (focusing before the re-render can be lost).
-  const resetPassword = () => {
-    setPassword('');
-    setTimeout(() => passwordRef.current?.focus(), 0);
+  useEffect(() => { userRef.current?.focus(); }, []);
+
+  const fail = (at, text) => {
+    setError({ at, text });
+    shake(formRef.current);
+    // Deferred a tick so it runs after React has re-rendered the field.
+    setTimeout(() => (at === 'user' ? userRef : passwordRef).current?.focus(), 0);
   };
 
-  const handleSubmit = async () => {
-    setError('');
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (loading) return;
+    setError(null);
+    if (!username.trim()) return fail('user', 'Type your username.');
+    if (!password) return fail('pw', 'Type your password.');
     setLoading(true);
     try {
       const res = await fetch('/api/login', {
@@ -24,95 +74,45 @@ export default function Login({ onLogin }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Login failed');
-        resetPassword();
-      } else {
-        onLogin(data);
-      }
-    } catch (e) {
-      setError('Could not reach server');
-      resetPassword();
+      if (res.ok) { setLoading(false); onLogin(await res.json()); return; }
+      const msg = res.status === 401 ? "That username and password don't match."
+        : res.status === 429 ? 'Too many tries. Wait a few minutes, then try again.'
+        : await readError(res, "Couldn't sign in. Try again.");
+      setPassword('');
+      fail('pw', msg);
+    } catch {
+      fail('pw', "Can't reach Keep right now. Check your connection and try again.");
     }
     setLoading(false);
   };
 
+  // Caps Lock note: read from the key events in the password box.
+  const onPwKey = (e) => { if (e.getModifierState) setCaps(e.getModifierState('CapsLock')); };
+
   return (
-    <div style={{
-      minHeight: '100vh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-    }}>
-      <div style={{
-        width: 340,
-        background: 'var(--bg-surface)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--radius)',
-        padding: '2rem',
-      }}>
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div style={{
-            fontFamily: 'var(--font-mono)',
-            fontSize: '0.65rem',
-            color: 'var(--text-dim)',
-            letterSpacing: '0.15em',
-            textTransform: 'uppercase',
-            marginBottom: '0.4rem',
-          }}>
-            Keep
-          </div>
-          <h1 style={{ fontSize: '1.5rem', color: 'var(--text-accent)', letterSpacing: '0.08em' }}>
-            Sign In
-          </h1>
-          <div style={{ height: '1px', background: 'linear-gradient(90deg, transparent, var(--accent), transparent)', marginTop: '0.75rem' }} />
-        </div>
+    <main className="ck-auth ck">
+      <form ref={formRef} onSubmit={handleSubmit} noValidate>
+        <p className="mark">Keep</p>
+        <h1>Sign in</h1>
 
-        {/* Fields */}
-        <div style={{ marginBottom: '0.75rem' }}>
-          <label>Username</label>
-          <input
-            type="text"
-            value={username}
-            onChange={e => setUsername(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && handleSubmit()}
-            autoFocus
-          />
+        <label className="ck-lbl" htmlFor="auth-user">Username</label>
+        <div className="ck-field">
+          <input ref={userRef} id="auth-user" name="username" autoComplete="username" autoCapitalize="off" spellCheck={false}
+            value={username} aria-invalid={error?.at === 'user' || undefined} aria-describedby="auth-user-say"
+            onChange={(e) => { setUsername(e.target.value); if (error?.at === 'user') setError(null); }} />
         </div>
-        <div style={{ marginBottom: '1.25rem' }}>
-          <label>Password</label>
-          <input
-            ref={passwordRef}
-            type="password"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && handleSubmit()}
-          />
-        </div>
+        {error?.at === 'user' && <div className="say err" id="auth-user-say" role="alert">{error.text}</div>}
 
-        {error && (
-          <div style={{
-            fontFamily: 'var(--font-mono)',
-            fontSize: '0.75rem',
-            color: 'var(--red)',
-            marginBottom: '1rem',
-            textAlign: 'center',
-          }}>
-            {error}
-          </div>
-        )}
+        <label className="ck-lbl" htmlFor="auth-pw">Password</label>
+        <PasswordField id="auth-pw" inputRef={passwordRef} value={password} show={show} onToggle={() => setShow((s) => !s)}
+          autoComplete="current-password" onKeyDown={onPwKey} onKeyUp={onPwKey} invalid={error?.at === 'pw'}
+          onChange={(v) => { setPassword(v); if (error?.at === 'pw') setError(null); }} />
+        {error?.at === 'pw'
+          ? <div className="say err" id="auth-pw-say" role="alert">{error.text}</div>
+          : <div className="say" id="auth-pw-say">{caps ? 'Caps Lock is on.' : ''}</div>}
 
-        <button
-          className="btn-primary"
-          onClick={handleSubmit}
-          disabled={loading}
-          style={{ width: '100%', padding: '0.6rem' }}
-        >
-          {loading ? 'Signing in...' : 'Enter'}
-        </button>
-      </div>
-    </div>
+        <button type="submit" className="ck-primary go" disabled={loading}>{loading ? 'Signing in…' : 'Sign in'}</button>
+      </form>
+    </main>
   );
 }

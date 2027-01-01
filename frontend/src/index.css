@@ -1721,3 +1721,23 @@ span.ck-ws-ref { color: var(--text-primary); text-decoration: none; }
 .ck-fv-doc table { border-collapse: collapse; font-size: .92rem; }
 .ck-fv-doc th, .ck-fv-doc td { padding: .35em .7em; border-bottom: 1px solid var(--border); text-align: left; }
 .ck-fv-doc th { color: var(--text-secondary); font-weight: 600; }
+
+/* ── Sign-in and Setup pages (ux-playbook round, step 8) ──────────────────────
+   No box: a narrow column on the page itself, sitting a little above centre. */
+.ck-auth { min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 2rem 1.25rem 12vh;
+           font-family: var(--font-body); background: var(--bg-deep); }
+.ck-auth form { width: 100%; max-width: 360px; animation: ck-fade var(--d2) var(--ease-out); }
+.ck-auth .mark { font-family: var(--font-display); font-size: 2.6rem; line-height: 1; color: var(--text-accent); letter-spacing: .04em; margin: 0 0 .35rem .25rem; }
+.ck-auth h1 { font-family: var(--font-body); font-size: 1.15rem; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-secondary);
+              margin: 0 0 1.5rem .25rem; }
+.ck-auth .ck-lbl { padding: .9rem .25rem .35rem; }
+.ck-auth .ck-field { height: 44px; padding: 0 .35rem 0 1rem; }
+.ck-auth .ck-field input { height: 42px; font-size: 1rem; }
+.ck-auth .ck-field .ck-icon-btn { width: 34px; height: 34px; flex: none; color: var(--text-dim); }
+.ck-auth .say { min-height: 1.6rem; padding: .4rem .25rem 0; font-size: .92rem; line-height: 1.4; color: var(--text-dim); }
+.ck-auth .say.err { color: var(--danger); }
+.ck-auth .say.ok { color: var(--text-secondary); }
+.ck-auth .go { width: 100%; height: 44px; justify-content: center; margin-top: 1.25rem; font-size: 1rem; }
+.ck-auth .shake { animation: ck-auth-shake .28s var(--ease-out); }
+@keyframes ck-auth-shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .ck-auth form, .ck-auth .shake { animation: none; } }

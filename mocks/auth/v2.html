@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-in and Setup v2 (proposal)</title>
+<!-- Real stylesheet: the fields, labels, errors and the filled button are the
+     app's own ck- classes. The few new pieces are prefixed ck-auth and move
+     into index.css when built. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101a">
+<style>
+body { background: var(--bg-deep); }
+/* No box: a narrow column on the page itself, sitting a little above centre. */
+.ck-auth { min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 2rem 1.25rem 12vh;
+           font-family: var(--font-body); }
+.ck-auth form { width: 100%; max-width: 360px; animation: ck-fade var(--d2) var(--ease-out); }
+.ck-auth .mark { font-family: var(--font-display); font-size: 2.6rem; line-height: 1; color: var(--text-accent); letter-spacing: .04em; margin: 0 0 .35rem .25rem; }
+.ck-auth h1 { font-family: var(--font-body); font-size: 1.15rem; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-secondary);
+              margin: 0 0 1.5rem .25rem; }
+.ck-auth .ck-lbl { padding: .9rem .25rem .35rem; }
+.ck-auth .ck-field { height: 44px; padding: 0 .35rem 0 1rem; }
+.ck-auth .ck-field input { height: 42px; font-size: 1rem; }
+.ck-auth .ck-field .ck-icon-btn { width: 34px; height: 34px; flex: none; color: var(--text-dim); }
+.ck-auth .say { min-height: 1.6rem; padding: .4rem .25rem 0; font-size: .92rem; line-height: 1.4; color: var(--text-dim); }
+.ck-auth .say.err { color: var(--danger); }
+.ck-auth .say.ok { color: var(--text-secondary); }
+.ck-auth .go { width: 100%; height: 44px; justify-content: center; margin-top: 1.25rem; font-size: 1rem; }
+.ck-auth .shake { animation: ck-auth-shake .28s var(--ease-out); }
+@keyframes ck-auth-shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .ck-auth form, .ck-auth .shake { animation: none; } }
+.ck-auth .done { text-align: center; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<main class="ck-auth ck" id="page"></main>
+
+<script type="module">
+import { applyTheme } from '../../frontend/src/theme.js';
+import { ICON_SVG } from '../world/icons.js';
+
+const qs = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const real = (n, s) => (ICON_SVG[n] || ICON_SVG.FileIcon).replaceAll('__S__', s);
+const GOOD = 'open-sesame-42';
+const MIN = 10;
+
+let S;
+function reset(state) {
+  S = { state, user: '', pw: '', pw2: '', show: false, err: '', errAt: '', busy: false, caps: false, done: false, tried: false };
+  if (state === 'signin-error') { S.user = 'Sam'; S.err = "That username and password don't match."; S.errAt = 'pw'; }
+  if (state === 'setup-error') { S.user = 'admin'; S.pw = 'Sample-Passw0rd-4242'; S.pw2 = 'Sample-Passw0rd'; S.tried = true; S.err = "The two passwords aren't the same."; S.errAt = 'pw2'; }
+}
+const setup = () => S.state.startsWith('setup');
+
+function eye() {
+  return `<button type="button" class="ck-icon-btn" id="eye" aria-pressed="${S.show}" aria-label="${S.show ? 'Hide password' : 'Show password'}" title="${S.show ? 'Hide password' : 'Show password'}">${real(S.show ? 'EyeOffIcon' : 'EyeIcon', 17)}</button>`;
+}
+function render() {
+  if (S.done) {
+    $('page').innerHTML = `<form><p class="mark">Keep</p><p class="done">${setup() ? 'Admin account made. Opening your characters…' : 'Signed in. Opening your characters…'}</p></form>`;
+    return;
+  }
+  const type = S.show ? 'text' : 'password';
+  const pwSay = setup()
+    ? (S.errAt === 'pw' ? `<div class="say err" role="alert">${esc(S.err)}</div>`
+      : `<div class="say${S.pw.length >= MIN ? ' ok' : ''}" id="pw-say">${S.pw.length >= MIN ? 'Long enough.' : `At least ${MIN} characters.${S.pw ? ` ${MIN - S.pw.length} to go.` : ''}`}</div>`)
+    : (S.errAt === 'pw' ? `<div class="say err" role="alert">${esc(S.err)}</div>` : S.caps ? '<div class="say">Caps Lock is on.</div>' : '<div class="say"></div>');
+  $('page').innerHTML = `
+    <form id="f" novalidate>
+      <p class="mark">Keep</p>
+      <h1>${setup() ? 'Make the admin account to get started.' : 'Sign in'}</h1>
+      <label class="ck-lbl" for="u">Username</label>
+      <div class="ck-field"><input id="u" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(S.user)}"></div>
+      ${S.errAt === 'user' ? `<div class="say err" role="alert">${esc(S.err)}</div>` : ''}
+      <label class="ck-lbl" for="p">Password</label>
+      <div class="ck-field"><input id="p" name="password" type="${type}" autocomplete="${setup() ? 'new-password' : 'current-password'}" value="${esc(S.pw)}">${eye()}</div>
+      ${pwSay}
+      ${setup() ? `
+      <label class="ck-lbl" for="p2">Type it again</label>
+      <div class="ck-field"><input id="p2" name="confirm" type="${type}" autocomplete="new-password" value="${esc(S.pw2)}"></div>
+      ${S.errAt === 'pw2' ? `<div class="say err" role="alert">${esc(S.err)}</div>` : '<div class="say"></div>'}` : ''}
+      <button type="submit" class="ck-primary go" ${S.busy ? 'disabled' : ''}>${S.busy ? (setup() ? 'Making it…' : 'Signing in…') : (setup() ? 'Create admin account' : 'Sign in')}</button>
+    </form>`;
+}
+function focusFirst() {
+  const id = S.errAt === 'pw' ? 'p' : S.errAt === 'pw2' ? 'p2' : S.errAt === 'user' ? 'u' : (S.user ? 'p' : 'u');
+  $(id)?.focus({ preventScroll: true });
+}
+
+// Typing updates state without re-rendering the field you're in (keeps the caret).
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'u') { S.user = t.value; if (S.errAt === 'user') { S.err = S.errAt = ''; rerender(t); } }
+  if (t.id === 'p') { S.pw = t.value; if (S.errAt === 'pw' || setup()) { if (S.errAt === 'pw') S.err = S.errAt = ''; rerender(t); } }
+  if (t.id === 'p2') { S.pw2 = t.value; if (S.errAt === 'pw2') { S.err = S.errAt = ''; rerender(t); } }
+});
+document.addEventListener('keydown', e => {
+  if (e.target.id === 'p' && e.getModifierState && !setup()) {
+    const caps = e.getModifierState('CapsLock');
+    if (caps !== S.caps) { S.caps = caps; rerender(e.target); }
+  }
+});
+function rerender(t) {
+  const id = t.id, a = t.selectionStart, b = t.selectionEnd;
+  render();
+  const n = $(id); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(a, b); } catch {} }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#eye')) {
+    const keep = document.activeElement?.id;
+    S.show = !S.show; render(); $(keep === 'p2' ? 'p2' : 'p')?.focus({ preventScroll: true });
+  }
+});
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  S.err = S.errAt = '';
+  if (!S.user.trim()) { S.err = 'Type your username.'; S.errAt = 'user'; return fail(); }
+  if (setup()) {
+    if (!/^[A-Za-z0-9._-]{3,32}$/.test(S.user.trim())) { S.err = 'Use 3 to 32 letters, numbers, dots, dashes or underscores.'; S.errAt = 'user'; return fail(); }
+    if (S.pw.length < MIN) { S.err = `The password needs at least ${MIN} characters.`; S.errAt = 'pw'; return fail(); }
+    if (S.pw !== S.pw2) { S.err = "The two passwords aren't the same."; S.errAt = 'pw2'; return fail(); }
+  } else if (!S.pw) { S.err = 'Type your password.'; S.errAt = 'pw'; return fail(); }
+  S.busy = true; render();
+  setTimeout(() => {
+    S.busy = false;
+    if (!setup() && S.pw !== GOOD) { S.err = "That username and password don't match."; S.errAt = 'pw'; S.pw = ''; return fail(); }
+    S.done = true; render();
+  }, 600);
+});
+function fail() {
+  render();
+  const f = $('f'); f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake');
+  focusFirst();
+}
+
+function show(state) { reset(state); render(); focusFirst(); }
+addEventListener('message', e => {
+  if (e.data?.theme) applyTheme(e.data.theme);
+  if (e.data?.state) show(e.data.state);
+});
+applyTheme(qs.get('theme') || 'tavern');
+show(qs.get('s') || 'signin');
+</script>
+</body>
+</html>
