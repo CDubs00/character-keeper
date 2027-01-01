@@ -1,133 +1,179 @@
 // frontend/src/components/shared/WorldSettingsModal.jsx
 //
-// One consolidated "World settings" modal for all GM-facing, owner-only world
-// settings (§4.7b). Before this, world settings were scattered: the Worlds-list
-// "…" → Edit opened an inline name/description/backdrop form on the list page,
-// while Broken links, Customize categories (§4j), and Access & members (§4.7)
-// each lived as a separate rail item + modal inside WorldDetail.
+// The World settings window (§4.7b; ux-playbook round, step 5). Every owner-only
+// world setting in one place, opened from the world page's gear and from the
+// worlds list.
 //
-// This is a pure VIEW refactor — every section's logic is moved verbatim from its
-// old home and every route/api.js wrapper it calls already exists. Nothing about
-// the backend, the data model, or owner-gating changes.
+// Layout: the shared Dialog at size "ws" — a section list on the left (grouped
+// World / People / To review), the open section on the right, and the section's
+// one filled button in the footer. On a phone the section list is its own page
+// and a section opens over it with a "‹ Settings" back button, the same way the
+// world page itself works.
 //
-// The modal is reusable and SELF-FETCHING: given a worldId it loads each section's
-// data through the existing api.js wrappers, and calls `onSaved(payload)` so a
-// parent (Worlds.jsx list, or WorldDetail) can refresh whatever it cares about —
-// `payload.world` after a General/backdrop save, `payload.categories` after a
-// rename/hide. Sections that only manage server-side state (Access & members)
-// don't need a parent refresh, so they don't call it.
+// Server calls are unchanged from the earlier version; only the view moved.
+// Props:
+//   worldId, initialSection, onClose, onSaved(payload)
+//   onNavigateEntry(entry)   optional: Links to fix can jump to an entry
+//   onOpenCampaign(id)       optional: a campaign row opens that campaign
+//   showNote, withUndo       optional: the parent's bottom note + Undo, so a
+//                            note outlives the window. Without them (the worlds
+//                            list) the window runs its own.
 //
-// Left nav is a DATA-DRIVEN list (SECTIONS) so future settings — calendar (§8a),
-// landing config, world-level visibility defaults — slot in as one more row.
+// `onSaved(payload)` carries what changed: { world } after General, { system }
+// after a new game system, { categories } after a rename/hide, { calendar } from
+// the calendar, { loreChanged } after approving a suggestion.
 //
-// Style matches the existing modal grammar in WorldDetail.jsx (customize / broken
-// / members): theme variables only, the same pill/button patterns.
+// Esc closes the innermost thing: an open menu, the co-GM question, then (on a
+// phone) the open section, then the window — but never while a section has
+// unsaved changes; those need Cancel, so one stray key can't lose them.
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import Dialog from './Dialog';
+import ActionMenu from './ActionMenu';
 import WorldCalendarEditor from './WorldCalendarEditor';
 import { api } from '../../api';
 import { parseBody, splitLinkNamespace } from '../fog';
 import {
   MapPinIcon, UserIcon, FlagIcon, StarIcon, CalendarIcon, BuildingIcon,
-  LocationIcon, FactionsIcon, PlanesIcon,
-  FileIcon, EyeOffIcon,
+  LocationIcon, FactionsIcon, PlanesIcon, DeitiesIcon, FileIcon,
+  GearIcon, UsersIcon, ShareIcon, PencilIcon, WarnIcon, LinkIcon, ImageIcon,
+  ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon, TrashIcon, CopyIcon, PlusIcon,
 } from './Icons';
 
-// ---- shared style atoms (local, mirroring WorldDetail.jsx) -------------------
-const inputStyle = {
-  width: '100%', background: 'var(--bg-input)', border: '1px solid var(--border)',
-  borderRadius: '2px', padding: '0.4rem 0.6rem', color: 'var(--text-primary)',
-  fontFamily: 'var(--font-body)', fontSize: '0.95rem', outline: 'none',
-};
-const labelStyle = {
-  fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)',
-  display: 'block', marginBottom: '0.25rem', letterSpacing: '0.05em',
-};
-const eyebrow = {
-  fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)',
-  letterSpacing: '0.15em', textTransform: 'uppercase',
-};
-
-// Pack icon name → glyph (mirrors WorldDetail's ICONS map / CatIcon). Unknown
-// names fall back to a generic file icon so a pack can't break the row.
-const ICONS = {
+// Lore category icon names → glyphs (the lore half of WorldDetail's ICONS map).
+const CAT_ICONS = {
   'map-pin': MapPinIcon, user: UserIcon, flag: FlagIcon, star: StarIcon,
   calendar: CalendarIcon, building: BuildingIcon,
-  location: LocationIcon, faction: FactionsIcon, plane: PlanesIcon,
+  location: LocationIcon, faction: FactionsIcon, plane: PlanesIcon, deity: DeitiesIcon,
 };
 function CatIcon({ name, ...props }) {
-  const G = ICONS[name] || FileIcon;
+  const G = CAT_ICONS[name] || FileIcon;
   return <G {...props} />;
 }
 
-// The sections. A plain list so future settings are one more entry here.
-const SECTIONS = [
-  { id: 'general',    label: 'General' },
-  { id: 'access',     label: 'Access & members' },
-  { id: 'campaigns',  label: 'Campaigns' },
-  { id: 'categories', label: 'Categories' },
-  { id: 'calendar',   label: 'Calendar' },
-  { id: 'share',      label: 'Share link' },
-  { id: 'proposals',  label: 'Proposals' },
-  { id: 'links',      label: 'Links & conversion' },
+// Sections, in groups. A plain list so a future setting is one more entry.
+const GROUPS = [
+  ['World',     [['general', 'General', GearIcon], ['categories', 'Categories', FileIcon], ['calendar', 'Calendar', CalendarIcon]]],
+  ['People',    [['members', 'Members', UsersIcon], ['campaigns', 'Campaigns', FlagIcon], ['share', 'Share links', ShareIcon]]],
+  ['To review', [['suggestions', 'Suggestions', PencilIcon], ['links', 'Links to fix', WarnIcon]]],
+];
+const SECTION_IDS = GROUPS.flatMap(([, list]) => list.map(([id]) => id));
+const LABEL = Object.fromEntries(GROUPS.flatMap(([, list]) => list.map(([id, l]) => [id, l])));
+// Older section names still open the right place.
+const ALIAS = { access: 'members', proposals: 'suggestions' };
+
+// Access levels, lowest first. `coGM` is GM-equivalent for CONTENT (hidden
+// entries, GM-only text, direct edits, approving) but carries no structural
+// powers — members, system, delete stay with the owner. See loreAccess.js.
+const TIERS = [
+  { id: 'read',    label: 'Can read',    did: 'can read',           hint: 'Sees shared entries. GM-only text is removed.' },
+  { id: 'propose', label: 'Can suggest', did: 'can suggest edits',  hint: 'Can read, and can suggest edits for you to approve.' },
+  { id: 'coGM',    label: 'Co-GM',       did: 'is a co-GM',         hint: 'Sees everything, GM-only text included, and can edit.' },
 ];
 
-// Member tiers, ascending. `coGM` is GM-equivalent for CONTENT: reads hidden
-// entries, sees and writes ||fog||, edits directly, approves proposals. It does
-// NOT carry structural powers (members, pack, delete, transfer) — those stay with
-// the owner so a coGM can never lock them out. See backend/loreAccess.js.
-const MEMBER_TIERS = ['read', 'propose', 'coGM'];
-const TIER_LABEL = { read: 'Read', propose: 'Read · propose', coGM: 'Co-GM' };
-const TIER_HINT = {
-  read:    'Sees shared entries. GM-only fog is stripped before it leaves the server.',
-  propose: 'As Read, plus may submit edits for your approval. Sees no more than Read.',
-  coGM:    'Full content access — including hidden entries and every ||fog|| secret.',
-};
+const PHONE_MQ = '(max-width: 600px)';
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const shortDate = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+const FOG_RE = /\|\|([\s\S]+?)\|\|/g;
 
-export default function WorldSettingsModal({ worldId, initialSection = 'general', onClose, onSaved, onNavigateEntry }) {
-  const [section, setSection] = useState(
-    SECTIONS.some(s => s.id === initialSection) ? initialSection : 'general',
+// Plain-text view of stored lore: GM-only passages as the reader's tinted chip,
+// [[links]] as their display text. React nodes only, never HTML.
+function Plain({ text }) {
+  const linkText = s => s.replace(/\[\[([^\]]+)\]\]/g, (_, inner) => {
+    const [target, shown] = inner.split('|');
+    return shown || splitLinkNamespace(target.trim()).target;
+  });
+  const parts = String(text || '').split(/(\|\|[\s\S]+?\|\|)/);
+  return parts.map((p, i) => (p.startsWith('||') && p.endsWith('||') && p.length > 4
+    ? <span key={i} className="ck-w-fog"><span className="k">GM only</span>{linkText(p.slice(2, -2))}</span>
+    : <React.Fragment key={i}>{linkText(p)}</React.Fragment>));
+}
+
+// The bottom note + Undo, for when no parent lends its own (same rules as the
+// world page: the real delete waits 5 seconds, one at a time, flushed on close).
+function useOwnNote() {
+  const [note, setNote] = useState(null);
+  const key = useRef(0);
+  const pending = useRef(null);
+  const showNote = useCallback((text, undo) => { key.current += 1; setNote({ key: key.current, text, undo }); }, []);
+  useEffect(() => {
+    if (!note) return undefined;
+    const t = setTimeout(() => setNote(n => (n && n.key === note.key ? null : n)), note.undo ? 5000 : Math.max(2500, note.text.length * 60));
+    return () => clearTimeout(t);
+  }, [note]);
+  const flush = useCallback(() => {
+    const p = pending.current;
+    if (!p) return;
+    pending.current = null; clearTimeout(p.timer); p.commit();
+  }, []);
+  const withUndo = useCallback((text, { apply, revert, commit, failText = "Couldn't do that. It's back." }) => {
+    flush();
+    apply();
+    const p = { commit: async () => { let ok = false; try { ok = await commit(); } catch { ok = false; } if (!ok) { revert(); showNote(failText); } } };
+    p.timer = setTimeout(() => { if (pending.current === p) { pending.current = null; p.commit(); } }, 5000);
+    pending.current = p;
+    showNote(text, () => { if (pending.current !== p) return; clearTimeout(p.timer); pending.current = null; revert(); });
+  }, [flush, showNote]);
+  useEffect(() => {
+    window.addEventListener('pagehide', flush);
+    return () => { window.removeEventListener('pagehide', flush); flush(); };
+  }, [flush]);
+  const el = note && (
+    <div className="ck-note" role="status" key={note.key}>
+      <span>{note.text}</span>
+      {note.undo && <button type="button" onClick={() => { setNote(null); note.undo(); }}>Undo</button>}
+    </div>
   );
+  return { showNote, withUndo, el };
+}
 
-  // This modal is OWNER-ONLY by construction: WorldDetail renders the settings
-  // button behind `isOwner`, and every settings route is owner-gated server-side
-  // as well. Sections that hand a permission flag to a child component read it
-  // from here rather than inlining `true`, so if a co-GM is ever let into part of
-  // this panel there is exactly one line to change.
+export default function WorldSettingsModal({
+  worldId, initialSection = 'general', onClose, onSaved, onNavigateEntry, onOpenCampaign,
+  showNote: parentShowNote, withUndo: parentWithUndo,
+}) {
+  const own = useOwnNote();
+  const showNote = parentShowNote || own.showNote;
+  const withUndo = parentWithUndo || own.withUndo;
+
+  const start = ALIAS[initialSection] || initialSection;
+  const [section, setSection] = useState(SECTION_IDS.includes(start) ? start : 'general');
+  const [isPhone, setIsPhone] = useState(() => window.matchMedia(PHONE_MQ).matches);
+  const [page, setPage] = useState('index');           // phone only: 'index' | 'section'
+  const [confirm, setConfirm] = useState(null);        // { title, body, yes, onYes }
+  const bodyRef = useRef(null);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE_MQ);
+    const on = () => setIsPhone(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+
+  // This window is OWNER-ONLY by construction (WorldDetail shows the gear only
+  // to the owner, and every route here is owner-gated on the server). Children
+  // that take a permission flag read it from here.
   const canManage = true;
 
-  // ---- General (name / description / backdrop) — moved from Worlds.jsx --------
-  // The world record for this section is fetched from the owner-filtered list
-  // (there's no single-world GET), exactly as WorldDetail seeds its `world`.
+  // ── General: name, description, game system, backdrop ──────────────────────
   const [world,     setWorld]     = useState(null);
   const [draftName, setDraftName] = useState('');
   const [draftDesc, setDraftDesc] = useState('');
   const [busy,      setBusy]      = useState(false);
-
-  // Backdrop draft — same STAGE-then-commit-on-Save model as the old inline form:
-  // `bdFile` is a freshly-picked File, `bdUrl` the existing saved backdrop,
-  // `bdRemove` flags "clear the existing one on save", `bdPreview` a local blob URL.
+  // Backdrop is staged and sent on Save: `bdFile` a freshly picked file,
+  // `bdUrl` the saved one, `bdRemove` "clear it on save", `bdPreview` a local URL.
   const [bdFile,    setBdFile]    = useState(null);
   const [bdPreview, setBdPreview] = useState(null);
   const [bdUrl,     setBdUrl]     = useState(null);
   const [bdRemove,  setBdRemove]  = useState(false);
   const fileRef = useRef(null);
-
   useEffect(() => () => { if (bdPreview) URL.revokeObjectURL(bdPreview); }, [bdPreview]);
 
-  // ---- Wave C: the world's system stamp -------------------------------------
-  // Which ruleset this world's system-reference tier is written for. The field
-  // shapes come from that BUNDLE's schema, so picking a system is what makes the
-  // System rail section appear at all. Staged like the backdrop and committed on
-  // Save, since it is a separate owner-only endpoint.
-  const [systems,     setSystems]     = useState([]);   // installed bundles
-  const [systemId,    setSystemId]    = useState(null); // saved value
-  const [draftSystem, setDraftSystem] = useState('');   // '' = none
+  // Which ruleset the Rules section is written for. getSystems(), not
+  // getSheets(): only bundles that declare a system reference can stamp a world.
+  const [systems,     setSystems]     = useState([]);
+  const [systemId,    setSystemId]    = useState(null);
+  const [draftSystem, setDraftSystem] = useState('');
   useEffect(() => {
     let alive = true;
-    // getSystems(), not getSheets(): only bundles that DECLARE a compendium can
-    // stamp a world. Offering every character sheet meant picking one that yields
-    // no types, which 400s on save or leaves an empty System rail.
     Promise.all([api.getSystems(), api.getWorldSystem(worldId)])
       .then(([list, sys]) => {
         if (!alive) return;
@@ -140,7 +186,6 @@ export default function WorldSettingsModal({ worldId, initialSection = 'general'
     return () => { alive = false; };
   }, [worldId]);
 
-  // Seed the General form from the world record once it loads.
   const seedGeneral = (w) => {
     setWorld(w || null);
     setDraftName(w?.name || '');
@@ -151,11 +196,10 @@ export default function WorldSettingsModal({ worldId, initialSection = 'general'
     setBdRemove(false);
     if (fileRef.current) fileRef.current.value = '';
   };
-
   useEffect(() => {
     let alive = true;
-    api.getWorlds()
-      .then(list => { if (alive) seedGeneral(Array.isArray(list) ? list.find(x => x.id === worldId) : null); })
+    api.getWorld(worldId)
+      .then(w => { if (alive && w && !w.error) seedGeneral(w); })
       .catch(() => {});
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -176,18 +220,23 @@ export default function WorldSettingsModal({ worldId, initialSection = 'general'
   };
   const shownBackdrop = bdPreview || (bdRemove ? null : bdUrl);
 
+  const generalDirty = !!world && (
+    draftName.trim() !== (world.name || '') || draftDesc.trim() !== (world.description || '')
+    || (draftSystem || '') !== (systemId || '') || !!bdFile || bdRemove);
+  const cancelGeneral = () => { seedGeneral(world); setDraftSystem(systemId || ''); };
+
   const saveGeneral = async () => {
     const name = draftName.trim();
-    if (!name || busy) return;
+    if (!name || busy || !generalDirty) return;
     setBusy(true);
     try {
       const saved = await api.updateWorld(worldId, { name, description: draftDesc.trim() });
-      if (!saved || !saved.id) return;
-      // Commit the staged backdrop change against the known world id.
+      if (!saved || !saved.id) { showNote(saved?.error || "Couldn't save. Try again."); return; }
       let backdrop = saved.backdrop ?? null;
       if (bdFile) {
         const r = await api.uploadWorldBackdrop(saved.id, bdFile);
         if (r && !r.error) backdrop = r.backdrop;
+        else showNote(r?.error || "The name saved, but the image didn't.");
       } else if (bdRemove) {
         const r = await api.deleteWorldBackdrop(saved.id);
         if (r && !r.error) backdrop = null;
@@ -195,119 +244,153 @@ export default function WorldSettingsModal({ worldId, initialSection = 'general'
       const finalWorld = { ...saved, backdrop };
       seedGeneral(finalWorld);
       onSaved && onSaved({ world: finalWorld });
-
-      // Commit a changed system stamp through its own owner-only route. Done
-      // after the world save so a failure here can't lose the name/description
-      // edit, and reported separately because it reshapes the whole System rail.
+      // A new system goes through its own owner-only route, after the world save
+      // so a failure here can't lose the name and description.
       if ((draftSystem || '') !== (systemId || '')) {
         const r = await api.setWorldSystem(worldId, draftSystem || null);
         if (r && !r.error) {
           setSystemId(r.systemId || null);
           onSaved && onSaved({ system: r });
-        } else if (r && r.error) {
-          window.alert(r.error);
+        } else {
+          showNote(r?.error || "The game system didn't change.");
           setDraftSystem(systemId || '');
+          return;
         }
       }
+      showNote('Saved.');
     } finally {
       setBusy(false);
     }
   };
 
-  // ---- Access & members (§4.7) — moved from WorldDetail ----------------------
-  const [members,     setMembers]     = useState([]);
-  const [membersBusy, setMembersBusy] = useState(false);
-  const [membersLoaded, setMembersLoaded] = useState(false);
-
+  // ── Members, campaigns and share links load up front (small, and the section
+  //    list shows their counts) ──────────────────────────────────────────────
+  const [members,   setMembers]   = useState(null);
+  const [campaigns, setCampaigns] = useState(null);
+  const [shares,    setShares]    = useState(null);
   useEffect(() => {
-    if (section !== 'access' || membersLoaded) return;
     let alive = true;
-    setMembersBusy(true);
-    api.getWorldMembers(worldId).then(list => {
-      if (!alive) return;
-      setMembers(Array.isArray(list) ? list : []);
-      setMembersLoaded(true);
-      setMembersBusy(false);
-    }).catch(() => { if (alive) setMembersBusy(false); });
+    api.getWorldMembers(worldId).then(l => alive && setMembers(Array.isArray(l) ? l : [])).catch(() => alive && setMembers([]));
+    api.getWorldCampaigns(worldId).then(r => alive && setCampaigns(Array.isArray(r?.campaigns) ? r.campaigns : [])).catch(() => alive && setCampaigns([]));
+    api.getWorldShares(worldId).then(l => alive && setShares(Array.isArray(l) ? l : [])).catch(() => alive && setShares([]));
     return () => { alive = false; };
-  }, [section, membersLoaded, worldId]);
+  }, [worldId]);
 
-  const changeTier = async (userId, tier) => {
-  // Promoting to Co-GM grants fog clearance over the ENTIRE world, retroactively.
-  // Unlike read/propose it can't be quietly undone — anything they've already read
-  // stays read. Confirm deliberately; demotion needs no prompt.
-  if (tier === 'coGM' && !window.confirm(
-    `Make ${userId} a Co-GM?\n\nThey will immediately see every hidden entry and every `
-    + `GM-only ||fog|| secret in this world, and can edit and approve changes.\n\n`
-    + `They cannot manage members, change the pack, or delete the world.`,
-  )) return;
-  const res = await api.setWorldMemberTier(worldId, userId, tier);
-  if (res && res.tier) setMembers(prev => prev.map(m => (m.userId === userId ? { ...m, tier } : m)));
-};
-  const revokeMember = async (userId) => {
-    if (!window.confirm(`Revoke ${userId}'s access? Their characters in this world's campaigns will be removed from those campaigns.`)) return;
-    const res = await api.revokeWorldMember(worldId, userId);
-    if (res && res.ok) setMembers(prev => prev.filter(m => m.userId !== userId));
+  const setTier = async (m, tier, undoable = true) => {
+    const was = m.tier;
+    const res = await api.setWorldMemberTier(worldId, m.userId, tier);
+    if (!res || !res.tier) { showNote(res?.error || "Couldn't change that."); return; }
+    setMembers(prev => prev.map(x => (x.userId === m.userId ? { ...x, tier } : x)));
+    const t = TIERS.find(x => x.id === tier);
+    showNote(`${m.userId} ${t.did} now.`, undoable ? () => setTier({ ...m, tier }, was, false) : undefined);
   };
-  const kickCharacter = async (userId, campaignId, charId) => {
-    if (!window.confirm('Remove this character from the campaign? The player keeps their world access.')) return;
-    const res = await api.kickCampaignCharacter(worldId, campaignId, charId);
-    if (res && res.ok) {
-      setMembers(prev => prev.map(m => (
-        m.userId === userId ? { ...m, characters: m.characters.filter(ch => ch.id !== charId) } : m
-      )));
+  const changeTier = (m, tier) => {
+    if (tier === m.tier) return;
+    // Co-GM shows every hidden entry and GM-only passage at once, and what's been
+    // read can't be un-read — so this one step asks first and has no Undo.
+    if (tier === 'coGM') {
+      setConfirm({
+        title: `Make ${m.userId} a co-GM?`,
+        body: "They will see every hidden entry and all GM-only text right away, and can edit and approve suggestions. They can't manage members or delete the world.",
+        yes: 'Make co-GM',
+        onYes: () => setTier(m, tier, false),
+      });
+      return;
     }
+    setTier(m, tier);
+  };
+  const removeMember = (m) => {
+    const i = members.findIndex(x => x.userId === m.userId);
+    withUndo(`${m.userId} removed.${m.characters?.length ? " Their characters left this world's campaigns." : ''}`, {
+      apply:  () => setMembers(prev => prev.filter(x => x.userId !== m.userId)),
+      revert: () => setMembers(prev => { const n = [...prev]; n.splice(i, 0, m); return n; }),
+      commit: async () => { const r = await api.revokeWorldMember(worldId, m.userId); return !!(r && r.ok); },
+      failText: `Couldn't remove ${m.userId}. They're back.`,
+    });
+  };
+  const kickCharacter = (m, ch) => {
+    const put = (fn) => setMembers(prev => prev.map(x => (x.userId === m.userId ? { ...x, characters: fn(x.characters) } : x)));
+    const i = m.characters.findIndex(c => c.id === ch.id);
+    withUndo(`${ch.name} left ${ch.campaignName || 'the campaign'}. ${m.userId} can still read this world.`, {
+      apply:  () => put(list => list.filter(c => c.id !== ch.id)),
+      revert: () => put(list => { const n = [...list]; n.splice(i, 0, ch); return n; }),
+      commit: async () => { const r = await api.kickCampaignCharacter(worldId, ch.campaignId, ch.id); return !!(r && r.ok); },
+      failText: `Couldn't remove ${ch.name}. They're back.`,
+    });
   };
 
-  // ---- Campaigns (§4.10) — read-only list of campaigns linked to this world --
-  // Campaigns whose worldId === this world (the §4.7 link). Owner-only route,
-  // self-fetched on first visit. No create/unlink here (that lives in the
-  // Campaigns manager on the character list); this is a reference view.
-  const [campaigns,      setCampaigns]      = useState([]);
-  const [campaignsBusy,  setCampaignsBusy]  = useState(false);
-  const [campaignsLoaded, setCampaignsLoaded] = useState(false);
+  // Share links: an unguessable token with an end date, read-only by
+  // construction (the server takes no permission argument), turned off here.
+  const [shareDays, setShareDays] = useState(7);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [freshToken, setFreshToken] = useState(null);
+  const shareUrl = (token) => `${window.location.origin}/world-share/${token}`;
+  const copyText = async (text) => { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } };
+  const createShare = async () => {
+    if (shareBusy) return;
+    setShareBusy(true);
+    try {
+      const share = await api.createWorldShare(worldId, shareDays);
+      if (share && share.token) {
+        setShares(prev => [share, ...(prev || [])]);
+        setFreshToken(share.token);
+        const copied = await copyText(shareUrl(share.token));
+        showNote(copied ? `New link copied. It works for ${plural(shareDays, 'day')}.` : 'New link made. Use its copy button to copy it.');
+      } else showNote(share?.error || "Couldn't make a link.");
+    } catch { showNote("Couldn't make a link."); }
+    setShareBusy(false);
+  };
+  const turnOffShare = (s) => {
+    const i = shares.findIndex(x => x.token === s.token);
+    withUndo('Link turned off. Anyone using it is shut out.', {
+      apply:  () => setShares(prev => prev.filter(x => x.token !== s.token)),
+      revert: () => setShares(prev => { const n = [...prev]; n.splice(i, 0, s); return n; }),
+      commit: async () => { const r = await api.revokeWorldShare(worldId, s.token); return !(r && r.error); },
+      failText: "Couldn't turn the link off. It still works.",
+    });
+  };
 
+  // ── Lore entries: loaded once, for category counts, suggestion labels and
+  //    the links scan ─────────────────────────────────────────────────────────
+  const [allEntries, setAllEntries] = useState(null);
+  const [categories, setCategories] = useState(null);
+  const needLore = ['categories', 'suggestions', 'links'].includes(section);
   useEffect(() => {
-    if (section !== 'campaigns' || campaignsLoaded) return;
+    if (!needLore || allEntries) return;
     let alive = true;
-    setCampaignsBusy(true);
-    api.getWorldCampaigns(worldId).then(res => {
-      if (!alive) return;
-      setCampaigns(Array.isArray(res?.campaigns) ? res.campaigns : []);
-      setCampaignsLoaded(true);
-      setCampaignsBusy(false);
-    }).catch(() => { if (alive) setCampaignsBusy(false); });
+    api.getLore(worldId).then(all => alive && setAllEntries(Array.isArray(all) ? all : [])).catch(() => alive && setAllEntries([]));
     return () => { alive = false; };
-  }, [section, campaignsLoaded, worldId]);
+  }, [needLore, allEntries, worldId]);
 
-  // ---- Categories (§4j rename + show/hide) — moved from WorldDetail ----------
-  const [categories, setCategories] = useState([]);
-  const [catDraft,   setCatDraft]   = useState({});
-  const [catsLoaded, setCatsLoaded] = useState(false);
-
+  // ── Categories (§4j rename + hide) ─────────────────────────────────────────
+  const [catDraft, setCatDraft] = useState({});
   const seedCatDraft = (list) => {
     const draft = {};
-    for (const c of list) {
-      draft[c.id] = { label: c.label !== c.baseLabel ? c.label : '', hidden: !!c.hidden };
-    }
+    for (const c of list) draft[c.id] = { label: c.label !== c.baseLabel ? c.label : '', hidden: !!c.hidden };
     setCatDraft(draft);
   };
-
   useEffect(() => {
-    if (section !== 'categories' || catsLoaded) return;
+    if (!['categories', 'suggestions'].includes(section) || categories) return;
     let alive = true;
     api.getWorldCategories(worldId).then(cats => {
       if (!alive) return;
       const list = Array.isArray(cats) ? cats : [];
       setCategories(list);
       seedCatDraft(list);
-      setCatsLoaded(true);
     }).catch(() => {});
     return () => { alive = false; };
-  }, [section, catsLoaded, worldId]);
-
-  const saveCustomize = async () => {
-    if (busy) return;
+  }, [section, categories, worldId]);
+  const catDirty = !!categories && categories.some(c => {
+    const d = catDraft[c.id] || {};
+    return (d.label || '') !== (c.label !== c.baseLabel ? c.label : '') || !!d.hidden !== !!c.hidden;
+  });
+  const catCounts = useMemo(() => {
+    const n = {};
+    for (const e of allEntries || []) n[e.categoryId] = (n[e.categoryId] || 0) + 1;
+    return n;
+  }, [allEntries]);
+  const saveCategories = async () => {
+    if (busy || !catDirty) return;
     setBusy(true);
     try {
       const merged = await api.setWorldCategoryConfig(worldId, catDraft);
@@ -315,77 +398,117 @@ export default function WorldSettingsModal({ worldId, initialSection = 'general'
         setCategories(merged);
         seedCatDraft(merged);
         onSaved && onSaved({ categories: merged });
-      }
+        showNote('Saved.');
+      } else showNote(merged?.error || "Couldn't save. Try again.");
     } finally {
       setBusy(false);
     }
   };
 
-  // ---- Links & conversion (§4h + Wave C) — moved from WorldDetail ------------
-  // Self-fetch every entry (the pool [[wiki]] links resolve against), then derive
-  // the danglers the same way WorldDetail does — no stored link table.
-  const [allEntries, setAllEntries] = useState([]);
-  const [linksLoaded, setLinksLoaded] = useState(false);
+  // ── Calendar: its own component; it reports unsaved changes up and puts its
+  //    buttons in this window's footer ────────────────────────────────────────
+  const [calDirty, setCalDirty] = useState(false);
+  const [calFoot, setCalFoot] = useState(null);
 
-  const [allSys, setAllSys] = useState([]);
-
+  // ── Suggestions (§4.9): the pending queue, each shown against the CURRENT
+  //    raw entry. The proposer's copy had GM-only text removed, so approving is
+  //    a sighted act: only changed fields show, editable, with a warning (and a
+  //    one-tap fix) when a GM-only passage would be dropped. ──────────────────
+  const [proposals, setProposals] = useState(null);
+  const [propDraft, setPropDraft] = useState({});
+  const [openSug,   setOpenSug]   = useState(null);
   useEffect(() => {
-    if (section !== 'links' || linksLoaded) return;
     let alive = true;
-    // ⚠️ RAW TEXT ON PURPOSE. Everywhere else in this app you read the SERIALIZED
-    // payload, never the stored file — that is the whole discipline (strip at
-    // serialization, verify in the Network payload). This scan INVERTS it, and
-    // deliberately: a fogged `||[[sys:Ankheg]]||` is invisible to a player but
-    // still needs converting, so leaving it out of the worklist would silently
-    // hide work. It is safe here for exactly one reason — this modal is
-    // owner-only, so the payload the owner receives already IS raw. If this
-    // report is ever shown to a non-owner, it must be re-derived server-side.
-    Promise.all([api.getLore(worldId), api.getSysrefEntries(worldId)]).then(([all, sys]) => {
+    api.getWorldProposals(worldId).then(q => {
       if (!alive) return;
-      setAllEntries(Array.isArray(all) ? all : []);
-      setAllSys(Array.isArray(sys) ? sys : []);
-      setLinksLoaded(true);
-    }).catch(() => {});
+      const list = Array.isArray(q?.proposals) ? q.proposals : [];
+      setProposals(list);
+      const d = {};
+      list.forEach(p => { d[p.id] = { name: p.name || '', fields: { ...(p.fields || {}) } }; });
+      setPropDraft(d);
+      setOpenSug(list[0]?.id || null);
+    }).catch(() => alive && setProposals([]));
     return () => { alive = false; };
-  }, [section, linksLoaded, worldId]);
+  }, [worldId]);
+  const entryById = useMemo(() => Object.fromEntries((allEntries || []).map(e => [e.id, e])), [allEntries]);
+  const fieldLabel = (entry, key) => {
+    const cat = (categories || []).find(c => c.id === entry?.categoryId);
+    return cat?.fields?.find(f => f.key === key)?.label || key;
+  };
+  const setPropField = (pid, key, val) => setPropDraft(d => ({ ...d, [pid]: { ...d[pid], fields: { ...d[pid].fields, [key]: val } } }));
+  const lostFog = (now, draft) => [...String(now || '').matchAll(FOG_RE)].map(m => m[0]).filter(x => !String(draft || '').includes(x));
+  const nextOpen = (list, gone) => list.find(p => p.id !== gone)?.id || null;
 
-  // Two resolution pools, matching the renderer: bare `[[X]]` addresses lore,
-  // `[[sys:X]]` addresses the stamped system tier.
+  const approve = async (p) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await api.approveProposal(worldId, p.entryId, p.id, propDraft[p.id]);
+      if (res && res.ok) {
+        setOpenSug(nextOpen(proposals, p.id));
+        setProposals(prev => prev.filter(x => x.id !== p.id));
+        setAllEntries(null);   // the entry changed; reload on next look
+        onSaved && onSaved({ loreChanged: true });
+        showNote(`${p.entryName || entryById[p.entryId]?.name || 'Entry'} updated. The old text is in its version history.`);
+      } else showNote(res?.error || "Couldn't approve that.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const turnDown = (p) => {
+    const i = proposals.findIndex(x => x.id === p.id);
+    const name = p.entryName || entryById[p.entryId]?.name || 'this entry';
+    withUndo(`Turned down ${p.proposedBy}'s edit to ${name}.`, {
+      apply:  () => { setOpenSug(nextOpen(proposals, p.id)); setProposals(prev => prev.filter(x => x.id !== p.id)); },
+      revert: () => { setProposals(prev => { const n = [...prev]; n.splice(i, 0, p); return n; }); setOpenSug(p.id); },
+      commit: async () => { const r = await api.rejectProposal(worldId, p.entryId, p.id); return !!(r && r.ok); },
+      failText: "Couldn't turn that down. It's back.",
+    });
+  };
+
+  // ── Links to fix (§4h + Wave C) ────────────────────────────────────────────
+  const [allSys, setAllSys] = useState(null);
+  useEffect(() => {
+    if (section !== 'links' || allSys) return;
+    let alive = true;
+    // ⚠️ RAW TEXT ON PURPOSE. Everywhere else the app reads the SERIALIZED
+    // payload. This scan inverts that deliberately: a GM-only `||[[sys:Ankheg]]||`
+    // is invisible to players but still needs writing, so leaving it out would
+    // hide work. Safe only because this window is owner-only, so the payload
+    // the owner gets already IS raw. Shown to anyone else, it must move server-side.
+    api.getSysrefEntries(worldId).then(sys => alive && setAllSys(Array.isArray(sys) ? sys : [])).catch(() => alive && setAllSys([]));
+    return () => { alive = false; };
+  }, [section, allSys, worldId]);
+
+  // Two pools, matching the reader: `[[X]]` is lore, `[[sys:X]]` the Rules tier.
   const resolveLink = useMemo(() => {
     const index = (list) => {
       const map = new Map();
-      for (const e of list) {
+      for (const e of list || []) {
         const k = (e.name || '').trim().toLowerCase();
         if (k && !map.has(k)) map.set(k, e);
       }
       return map;
     };
-    const lore = index(allEntries);
-    const sys  = index(allSys);
-    return (ns, target) =>
-      (ns === 'sys' ? sys : lore).get((target || '').trim().toLowerCase()) || null;
+    const lore = index(allEntries), sys = index(allSys);
+    return (ns, target) => (ns === 'sys' ? sys : lore).get((target || '').trim().toLowerCase()) || null;
   }, [allEntries, allSys]);
 
-  // The conversion tracker. Every unresolved link in the world, SPLIT by what it
-  // was addressing — because the two mean completely different things:
-  //   • a broken LORE link is almost always a typo or a rename → fix the text;
-  //   • a broken SYSTEM link is a statblock nobody has entered yet under the
-  //     world's current system → do the work.
-  // The authored links ARE the worklist: nothing to maintain, always accurate,
-  // and it catches typos on day one. System refs sort by reference count
-  // descending so the most-used mechanics convert first.
+  // Every link that leads nowhere, split by what it aimed at: a broken LORE
+  // link is usually a typo or a rename; a broken SYSTEM link is a rule nobody
+  // has written yet — work to do, so it lists first, most-used first.
+  const linksReady = !!allEntries && !!allSys;
   const brokenLinks = useMemo(() => {
+    if (!linksReady) return [];
     const map = new Map();
     for (const e of [...allEntries, ...allSys]) {
-      const fields = e.fields || {};
-      for (const key of Object.keys(fields)) {
-        const val = fields[key];
+      for (const val of Object.values(e.fields || {})) {
         if (typeof val !== 'string' || !val.includes('[[')) continue;
         for (const tok of parseBody(val)) {
           if (tok.type !== 'link') continue;
           const { ns, target } = splitLinkNamespace((tok.name || '').trim());
-          const k = `${ns || ''}:${(target || '').trim().toLowerCase()}`;
           if (!target || resolveLink(ns, target)) continue;
+          const k = `${ns || ''}:${target.trim().toLowerCase()}`;
           if (!map.has(k)) map.set(k, { key: k, name: target.trim(), ns: ns || null, refs: [] });
           const rec = map.get(k);
           if (!rec.refs.some(r => r.id === e.id)) rec.refs.push(e);
@@ -393,689 +516,471 @@ export default function WorldSettingsModal({ worldId, initialSection = 'general'
       }
     }
     return Array.from(map.values());
-  }, [allEntries, allSys, resolveLink]);
+  }, [linksReady, allEntries, allSys, resolveLink]);
+  const unwrittenRules = brokenLinks.filter(b => b.ns === 'sys').sort((a, b) => b.refs.length - a.refs.length || a.name.localeCompare(b.name));
+  const brokenLore = brokenLinks.filter(b => b.ns !== 'sys').sort((a, b) => a.name.localeCompare(b.name));
 
-  const brokenLore = useMemo(
-    () => brokenLinks.filter(b => b.ns !== 'sys').sort((a, b) => a.name.localeCompare(b.name)),
-    [brokenLinks],
-  );
-  const unconvertedSys = useMemo(
-    () => brokenLinks.filter(b => b.ns === 'sys')
-      .sort((a, b) => b.refs.length - a.refs.length || a.name.localeCompare(b.name)),
-    [brokenLinks],
-  );
-
-  // ---- Proposals (§4.9) — the owner's world-wide pending review queue --------
-  // Each pending proposal is shown against the CURRENT raw entry, and the GM can
-  // EDIT the proposed values before approving (never a blind overwrite — this is
-  // the fog-safety guarantee: a proposer's base was fog-stripped, so the GM
-  // re-injects any ||fog|| here). Approve applies through the normal update path.
-  const [proposals,   setProposals]   = useState([]);
-  const [propEntries, setPropEntries] = useState({});   // entryId -> raw entry (owner view)
-  const [propDraft,   setPropDraft]   = useState({});    // proposalId -> { name, fields }
-  const [propLoaded,  setPropLoaded]  = useState(false);
-  const [propBusy,    setPropBusy]    = useState(null);  // proposalId being resolved
-  const [propCount,   setPropCount]   = useState(null);  // pending count for the nav badge
-
-  // Lightweight pending-count on mount so the nav badge shows before the section
-  // is opened (owner-only route; a non-owner would 403, harmless here).
+  // ── Navigation, closing, Esc ───────────────────────────────────────────────
+  const dirty = (section === 'general' && generalDirty) || (section === 'categories' && catDirty) || (section === 'calendar' && calDirty);
+  const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
+  const requestClose = () => {
+    if (dirtyRef.current) { showNote('You have changes here. Use Cancel to drop them.'); return; }
+    onClose();
+  };
+  const openSection = (id) => {
+    if (id === section) { if (isPhone) setPage('section'); return; }
+    if (dirty) { showNote('Save or cancel your changes first.'); return; }
+    setSection(id);
+    setPage('section');
+    bodyRef.current?.scrollTo(0, 0);
+  };
+  const goBack = () => {
+    if (dirty) { showNote('Save or cancel your changes first.'); return; }
+    setPage('index');
+  };
+  // Runs before Dialog's own Esc (capture phase on window), so the inner
+  // thing closes first. An open ⋯ menu handles its own Esc, so skip then.
+  const escState = useRef({}); escState.current = { confirm, isPhone, page, dirty };
   useEffect(() => {
-    api.getWorldProposals(worldId)
-      .then(q => setPropCount(Array.isArray(q?.proposals) ? q.proposals.length : 0))
-      .catch(() => {});
-  }, [worldId]);
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.ck-menu')) return;
+      const s = escState.current;
+      if (s.confirm) { e.preventDefault(); setConfirm(null); return; }
+      if (s.isPhone && s.page === 'section' && !s.dirty) { e.preventDefault(); setPage('index'); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
-  useEffect(() => {
-    if (section !== 'proposals' || propLoaded) return;
-    let alive = true;
-    Promise.all([api.getWorldProposals(worldId), api.getLore(worldId)]).then(([q, all]) => {
-      if (!alive) return;
-      const list = Array.isArray(q?.proposals) ? q.proposals : [];
-      setProposals(list);
-      setPropCount(list.length);
-      const byId = {};
-      (Array.isArray(all) ? all : []).forEach(e => { byId[e.id] = e; });
-      setPropEntries(byId);
-      const draft = {};
-      list.forEach(p => { draft[p.id] = { name: p.name || '', fields: { ...(p.fields || {}) } }; });
-      setPropDraft(draft);
-      setPropLoaded(true);
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [section, propLoaded, worldId]);
-
-  const setPropField = (pid, key, val) =>
-    setPropDraft(d => ({ ...d, [pid]: { ...d[pid], fields: { ...d[pid].fields, [key]: val } } }));
-  const setPropName = (pid, val) =>
-    setPropDraft(d => ({ ...d, [pid]: { ...d[pid], name: val } }));
-
-  const resolveProposal = async (p, action) => {
-    setPropBusy(p.id);
-    try {
-      const res = action === 'approve'
-        ? await api.approveProposal(worldId, p.entryId, p.id, propDraft[p.id])
-        : await api.rejectProposal(worldId, p.entryId, p.id);
-      if (res && res.ok) {
-        setProposals(prev => prev.filter(x => x.id !== p.id));
-        setPropCount(c => (typeof c === 'number' ? Math.max(0, c - 1) : c));
-        if (action === 'approve') onSaved && onSaved({ loreChanged: true });
-      } else if (res && res.error) {
-        window.alert(res.error);
-      }
-    } finally {
-      setPropBusy(null);
-    }
+  const counts = {
+    members: members?.length, campaigns: campaigns?.length, share: shares?.length,
+    suggestions: proposals?.length, links: linksReady ? brokenLinks.length : undefined,
+  };
+  const systemName = systems.find(s => s.sheetId === systemId)?.name;
+  const summary = {
+    general: systemName || 'No game system',
+    categories: categories ? plural(categories.filter(c => !c.hidden).length, 'shown') : 'Rename or hide',
+    calendar: 'Months, weeks and eras',
+    members: members ? plural(members.length, 'person', 'people') : '',
+    campaigns: campaigns ? plural(campaigns.length, 'campaign') : '',
+    share: shares ? (shares.length ? `${plural(shares.length, 'link')} open` : 'None open') : '',
+    suggestions: proposals ? (proposals.length ? `${proposals.length} waiting` : 'Nothing waiting') : '',
+    links: linksReady ? (brokenLinks.length ? plural(brokenLinks.length, 'link') : 'All links work') : 'Links that lead nowhere',
   };
 
-  const proposalsBody = (
-    !propLoaded ? (
-      <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading…</div>
-    ) : proposals.length === 0 ? (
-      <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>
-        No pending proposals. Members with <strong>Read · propose</strong> access can suggest edits;
-        they'll appear here for review.
-      </div>
-    ) : (
+  // ── Section bodies ─────────────────────────────────────────────────────────
+  const generalBody = () => {
+    const sys = systems.find(s => s.sheetId === draftSystem);
+    return (
       <>
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '0.75rem', lineHeight: 1.4 }}>
-          Review each suggestion against the current text and <strong>edit before approving</strong> if
-          needed — a proposer's copy has GM-only <code>||fog||</code> removed, so restore any fog here.
-          Approving applies the change (and records history); rejecting closes it.
+        <h3>General</h3>
+        <div className="ck-ws-form">
+          <label className="ck-lbl" htmlFor="ws-name">Name</label>
+          <div className="ck-field"><input id="ws-name" value={draftName} autoComplete="off"
+            onChange={e => setDraftName(e.target.value)} onKeyDown={e => e.key === 'Enter' && saveGeneral()} /></div>
+          <label className="ck-lbl" htmlFor="ws-desc">Description</label>
+          <div className="ck-w-text"><textarea id="ws-desc" rows={3} value={draftDesc}
+            placeholder="One line on what this world is" onChange={e => setDraftDesc(e.target.value)} /></div>
+          <div className="ck-ws-hint">Shows under the name on your worlds list.</div>
+
+          {/* Changing the system doesn't rewrite entries: each keeps the system
+              it was written for, which is what lets a world outlive a ruleset.
+              Links to rules the new system lacks land in Links to fix. */}
+          <label className="ck-lbl" htmlFor="ws-sys">Game system</label>
+          <div className="ck-field"><select id="ws-sys" value={draftSystem} onChange={e => setDraftSystem(e.target.value)}>
+            <option value="">None</option>
+            {systems.map(s => <option key={s.sheetId} value={s.sheetId}>{s.name}</option>)}
+            {/* A stamp whose bundle is gone would otherwise look like "None". */}
+            {systemId && !systems.some(s => s.sheetId === systemId) && <option value={systemId}>Current system (not installed)</option>}
+          </select></div>
+          <div className="ck-ws-hint">
+            {sys
+              ? <>Adds a Rules section{sys.types ? ` with ${sys.types} kinds of entry` : ''}. Link to one with <code>[[sys:Name]]</code>. Changing this later keeps what you wrote.</>
+              : 'Pick one to add a Rules section for creatures, powers and gear.'}
+          </div>
+
+          <span className="ck-lbl" style={{ paddingTop: '.9rem' }}>Backdrop</span>
+          <div className="ck-ws-back">
+            <div className={'pv' + (shownBackdrop ? '' : ' none')}>
+              {shownBackdrop && <img src={shownBackdrop} alt="" />}
+              <span>{shownBackdrop ? (draftName || world?.name) : 'No image'}</span>
+            </div>
+            <div className="acts">
+              <input ref={fileRef} type="file" accept="image/*" onChange={pickBackdrop} hidden />
+              <button type="button" className="ck-ghost" onClick={() => fileRef.current?.click()}>
+                <ImageIcon size={16} />{shownBackdrop ? 'Change image' : 'Choose image'}
+              </button>
+              {shownBackdrop && <button type="button" className="ck-ghost" onClick={clearBackdrop}>Remove</button>}
+            </div>
+          </div>
+          <div className="ck-ws-hint">Shown faintly behind this world's pages and on its card. Any size works.</div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          {proposals.map(p => {
-            const cur = propEntries[p.entryId] || {};
-            const draft = propDraft[p.id] || { name: p.name, fields: p.fields || {} };
-            const fieldKeys = Object.keys(draft.fields || {});
-            const busyRow = propBusy === p.id;
-            return (
-              <div key={p.id} style={{ border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.75rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                  <div style={{ color: 'var(--text-accent)', fontSize: '0.95rem', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {p.entryName || cur.name || '(entry)'}
-                  </div>
-                  <div style={{ ...eyebrow, flex: '0 0 auto' }}>
-                    {p.proposedBy} · {new Date(p.proposedAt).toLocaleDateString()}
-                  </div>
-                </div>
-                {p.note && (
-                  <div style={{ color: 'var(--text-primary)', fontSize: '0.85rem', fontStyle: 'italic', marginBottom: '0.5rem' }}>
-                    “{p.note}”
-                  </div>
-                )}
+      </>
+    );
+  };
 
-                <div style={{ marginBottom: '0.5rem' }}>
-                  <label style={labelStyle}>Name</label>
-                  {cur.name != null && cur.name !== draft.name && (
-                    <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem', marginBottom: '0.2rem' }}>Current: {cur.name}</div>
-                  )}
-                  <input value={draft.name} onChange={e => setPropName(p.id, e.target.value)} style={inputStyle} />
-                </div>
-
-                {fieldKeys.map(k => {
-                  const curVal = typeof cur.fields?.[k] === 'string' ? cur.fields[k] : '';
-                  return (
-                    <div key={k} style={{ marginBottom: '0.5rem' }}>
-                      <label style={labelStyle}>{k}</label>
-                      {curVal !== draft.fields[k] && (
-                        <div style={{
-                          color: 'var(--text-dim)', fontSize: '0.75rem', whiteSpace: 'pre-wrap',
-                          borderLeft: '2px solid var(--border)', paddingLeft: '0.5rem', marginBottom: '0.25rem',
-                        }}>
-                          <span style={{ ...eyebrow, fontSize: '0.55rem' }}>Current</span>
-                          <div>{curVal || <em>(empty)</em>}</div>
-                        </div>
-                      )}
-                      <textarea value={draft.fields[k]} onChange={e => setPropField(p.id, k, e.target.value)}
-                        rows={3} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.4 }} />
+  const membersBody = () => (
+    <>
+      <h3>Members</h3>
+      <p className="ck-ws-intro">Players get in by joining one of this world's campaigns with its code. They start able to read.</p>
+      {!members ? <div className="ck-quiet">Loading…</div>
+        : members.length === 0 ? <div className="ck-quiet">No one yet. Share a campaign's code to invite players.</div>
+        : (
+          <div className="ck-ws-rows">
+            {members.map(m => {
+              const t = TIERS.find(x => x.id === m.tier) || TIERS[0];
+              const chars = m.characters || [];
+              return (
+                <React.Fragment key={m.userId}>
+                  <div className="ck-ws-row">
+                    <span className="av" aria-hidden="true">{(m.userId || '?')[0].toUpperCase()}</span>
+                    <span className="tx">
+                      <span className="nm">{m.userId}</span>
+                      <span className="sb">{chars.length ? `${plural(chars.length, 'character')} here` : 'No characters here'}</span>
+                    </span>
+                    <ActionMenu ariaLabel={`Access for ${m.userId}: ${t.label}`}
+                      triggerClassName={'ck-ws-tier' + (m.tier === 'coGM' ? ' co' : '')}
+                      trigger={<>{t.label}<ChevronDownIcon size={14} /></>}
+                      items={TIERS.map(x => ({
+                        label: <span className="ck-ws-two"><span>{x.label}</span><span className="d">{x.hint}</span></span>,
+                        checked: x.id === m.tier,
+                        onClick: () => changeTier(m, x.id),
+                      }))} />
+                    <ActionMenu ariaLabel={`More for ${m.userId}`}
+                      items={[{ label: 'Remove from world', icon: TrashIcon, danger: true, onClick: () => removeMember(m) }]} />
+                  </div>
+                  {chars.map(ch => (
+                    <div className="ck-ws-sub" key={ch.id}>
+                      <span className="tx"><b>{ch.name}</b>{ch.campaignName ? ` in ${ch.campaignName}` : ''}</span>
+                      <ActionMenu ariaLabel={`More for ${ch.name}`}
+                        items={[{ label: `Remove from ${ch.campaignName || 'campaign'}`, icon: TrashIcon, danger: true, onClick: () => kickCharacter(m, ch) }]} />
                     </div>
-                  );
-                })}
+                  ))}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
+    </>
+  );
 
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
-                  <button className="btn-primary" disabled={busyRow} onClick={() => resolveProposal(p, 'approve')}>
-                    {busyRow ? '…' : 'Approve'}
-                  </button>
-                  <button className="btn-ghost" disabled={busyRow} onClick={() => resolveProposal(p, 'reject')}
-                    style={{ color: 'var(--danger)' }}>Reject</button>
+  const campaignsBody = () => (
+    <>
+      <h3>Campaigns</h3>
+      <p className="ck-ws-intro">Campaigns set in this world. Players who join one can read here.</p>
+      {!campaigns ? <div className="ck-quiet">Loading…</div>
+        : campaigns.length === 0 ? <div className="ck-quiet">None yet.</div>
+        : (
+          <div className="ck-ws-rows">
+            {campaigns.map(c => {
+              const text = (
+                <>
+                  <span className="nm">{c.name || 'Untitled campaign'}</span>
+                  <span className="sb">{plural(c.memberCount || 0, 'player')}, {plural(c.characterCount || 0, 'character')}{c.status === 'archived' ? ', archived' : ''}</span>
+                </>
+              );
+              return (
+                <div className="ck-ws-row" key={c.id}>
+                  <span className="av sq" aria-hidden="true"><FlagIcon size={17} /></span>
+                  {onOpenCampaign
+                    ? <button type="button" className="tx" onClick={() => { onOpenCampaign(c.id); onClose(); }}>{text}</button>
+                    : <span className="tx">{text}</span>}
+                  {c.joinCode && (
+                    <button type="button" className="ck-code" title="Copy join code"
+                      onClick={async () => showNote((await copyText(c.joinCode)) ? `Copied ${c.joinCode}.` : `The code is ${c.joinCode}.`)}>
+                      {c.joinCode}<CopyIcon size={14} />
+                    </button>
+                  )}
                 </div>
+              );
+            })}
+          </div>
+        )}
+      <div className="ck-ws-hint" style={{ paddingTop: '.75rem' }}>
+        To set another campaign here, pick this world when you make or edit it in Campaigns on your character list.
+      </div>
+    </>
+  );
+
+  const shareBody = () => (
+    <>
+      <h3>Share links</h3>
+      <p className="ck-ws-intro">
+        Anyone with a link can read this world without an account. They see what a player who can read sees. Links can't edit.
+      </p>
+      <div className="ck-ws-make">
+        <div className="ck-field">
+          <select value={shareDays} onChange={e => setShareDays(Number(e.target.value))} aria-label="How long the link lasts">
+            {[1, 3, 7, 30, 90].map(d => <option key={d} value={d}>Lasts {plural(d, 'day')}</option>)}
+          </select>
+        </div>
+        <button type="button" className="ck-primary" onClick={createShare} disabled={shareBusy}><PlusIcon size={16} />New link</button>
+      </div>
+      {!shares ? <div className="ck-quiet">Loading…</div>
+        : shares.length === 0 ? <div className="ck-quiet">No links open. Only members can reach this world.</div>
+        : (
+          <div className="ck-ws-rows">
+            {shares.map(s => (
+              <div className={'ck-ws-row' + (s.token === freshToken ? ' ck-fadein' : '')} key={s.token}>
+                <span className="av sq" aria-hidden="true"><LinkIcon size={17} /></span>
+                <span className="tx">
+                  <span className="nm ck-ws-url">…/world-share/{s.token.slice(0, 6)}…</span>
+                  <span className="sb">Ends {shortDate(s.expiresAt)}</span>
+                </span>
+                <button type="button" className="ck-icon-btn" aria-label="Copy link" title="Copy link"
+                  onClick={async () => showNote((await copyText(shareUrl(s.token))) ? 'Link copied.' : "Couldn't copy. Your browser blocked it.")}>
+                  <CopyIcon size={17} />
+                </button>
+                <ActionMenu ariaLabel="More for this link"
+                  items={[{ label: 'Turn off link', icon: TrashIcon, danger: true, onClick: () => turnOffShare(s) }]} />
+              </div>
+            ))}
+          </div>
+        )}
+    </>
+  );
+
+  const categoriesBody = () => (
+    <>
+      <h3>Categories</h3>
+      <p className="ck-ws-intro">Rename or hide lore categories in this world only. Hiding one keeps its entries.</p>
+      {!categories ? <div className="ck-quiet">Loading…</div> : (
+        <div className="ck-ws-rows">
+          {categories.map(c => {
+            const d = catDraft[c.id] || { label: '', hidden: false };
+            const n = catCounts[c.id] || 0;
+            const set = (patch) => setCatDraft(cd => ({ ...cd, [c.id]: { ...d, ...patch } }));
+            return (
+              <div className={'ck-ws-row' + (d.hidden ? ' off' : '')} key={c.id}>
+                <span className="av sq" aria-hidden="true"><CatIcon name={c.icon} size={17} /></span>
+                <input className="ck-ws-inline" value={d.label} placeholder={c.baseLabel} aria-label={`Name for ${c.baseLabel}`}
+                  onChange={e => set({ label: e.target.value })} onKeyDown={e => e.key === 'Enter' && saveCategories()} />
+                {d.label.trim() && d.label.trim() !== c.baseLabel && <span className="ck-ws-was">was {c.baseLabel}</span>}
+                {allEntries && <span className="n hide-ph">{n ? plural(n, 'entry', 'entries') : 'Empty'}</span>}
+                <button type="button" className="ck-switch" role="switch" aria-checked={!d.hidden}
+                  aria-label={`Show ${d.label || c.baseLabel}`} title={d.hidden ? 'Hidden' : 'Shown'}
+                  onClick={() => set({ hidden: !d.hidden })} />
               </div>
             );
           })}
         </div>
-      </>
-    )
-  );
-
-  // ---- section bodies --------------------------------------------------------
-  const generalBody = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-      <div>
-        <label style={labelStyle}>World Name</label>
-        <input type="text" value={draftName} onChange={e => setDraftName(e.target.value)}
-          placeholder="e.g. The Shattered Realms" style={inputStyle}
-          onKeyDown={e => e.key === 'Enter' && saveGeneral()} autoFocus />
-      </div>
-      <div>
-        <label style={labelStyle}>Description</label>
-        <textarea value={draftDesc} onChange={e => setDraftDesc(e.target.value)}
-          placeholder="A one-line blurb — what is this world?" rows={3}
-          style={{ ...inputStyle, resize: 'vertical', fontFamily: 'var(--font-body)' }} />
-      </div>
-
-      {/* Wave C: the ruleset this world's system reference is written for. The
-          reference TYPES (Edges, Powers, Bestiary…) come from the chosen sheet
-          bundle's own schema, so this is what makes the System section appear in
-          the rail. Changing it does NOT rewrite existing entries — each keeps its
-          own stamp, which is what lets a world outlive a system; unconverted
-          references then show up in Broken links as the conversion worklist. */}
-      <div>
-        <label style={labelStyle}>Game system (optional)</label>
-        <select value={draftSystem} onChange={e => setDraftSystem(e.target.value)}
-          style={{ ...inputStyle, cursor: 'pointer' }}>
-          <option value="">None — no system reference</option>
-          {systems.map(sh => (
-            <option key={sh.sheetId} value={sh.sheetId}>
-              {sh.name}{sh.types ? ` — ${sh.types} categories` : ''}
-            </option>
-          ))}
-          {/* A stamp pointing at a bundle that no longer declares a package (or
-              was removed) would otherwise vanish from the list and look like
-              "None" — show it explicitly rather than silently mis-reporting. */}
-          {systemId && !systems.some(sh => sh.sheetId === systemId) && (
-            <option value={systemId}>Current system (bundle unavailable)</option>
-          )}
-        </select>
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem', marginTop: '0.3rem', lineHeight: 1.4 }}>
-          Adds a <strong>System</strong> section to the rail for statblocks, edges, powers and gear,
-          linkable from any entry as <code>[[sys:Name]]</code>. Existing entries keep the system they
-          were written for.
-        </div>
-      </div>
-
-      {/* Backdrop image (optional). Portrait-style upload; the app mutes it
-          automatically everywhere it's shown, so there's nothing to configure. */}
-      <div>
-        <label style={labelStyle}>Backdrop image (optional)</label>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <div style={{
-            width: 84, height: 112, flex: '0 0 auto', borderRadius: '2px',
-            border: '1px solid var(--border)', overflow: 'hidden',
-            background: 'var(--bg-input)', position: 'relative',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            {shownBackdrop
-              ? <img src={shownBackdrop} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              : <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.55rem', color: 'var(--text-dim)', textAlign: 'center', padding: '0 0.3rem', letterSpacing: '0.05em' }}>NO IMAGE</span>}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-            <input ref={fileRef} type="file" accept="image/*" onChange={pickBackdrop} style={{ display: 'none' }} />
-            <button type="button" className="btn-ghost" onClick={() => fileRef.current && fileRef.current.click()}>
-              {shownBackdrop ? 'Change image' : 'Choose image'}
-            </button>
-            {shownBackdrop && (
-              <button type="button" className="btn-ghost" onClick={clearBackdrop}
-                style={{ color: 'var(--danger)' }}>Remove</button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <button className="btn-primary" onClick={saveGeneral} disabled={!draftName.trim() || busy}>
-          {busy ? 'Saving…' : 'Save'}
-        </button>
-        <button className="btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
-      </div>
-    </div>
-  );
-
-  const accessBody = (
-    <div>
-      <div style={{
-        color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '0.9rem', lineHeight: 1.5,
-        border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.6rem 0.75rem',
-      }}>
-        A player gains access when a character of theirs joins a campaign that's linked to this world
-        (set the link in the Campaigns panel). Everyone starts at <strong>Read</strong>; promote from here.
-        <br />
-        <strong>Members can't open this world yet</strong> — the read-only view for players is a later step.
-        This panel just manages who <em>will</em> have access.
-      </div>
-
-      {membersBusy && <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading…</div>}
-
-      {!membersBusy && members.length === 0 && (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem', padding: '0.5rem 0' }}>
-          No members yet. When a player joins a campaign linked to this world, they'll appear here.
-        </div>
       )}
+    </>
+  );
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-        {members.map(m => (
-          <div key={m.userId} style={{
-            border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.7rem 0.8rem',
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
-                <span style={{ color: 'var(--text-dim)', flex: '0 0 auto' }}><UserIcon size={16} /></span>
-                <span style={{ color: 'var(--text-accent)', fontSize: '0.95rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.userId}</span>
-              </div>
-              <button type="button" onClick={() => revokeMember(m.userId)} style={{
-                cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
-                letterSpacing: '0.08em', textTransform: 'uppercase', padding: '0.3rem 0.6rem',
-                borderRadius: '999px', whiteSpace: 'nowrap', flex: '0 0 auto',
-                color: 'var(--danger)', background: 'transparent', border: '1px solid var(--danger)',
-              }}>Revoke</button>
-            </div>
-
-            {/* Tier control */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: m.characters.length ? '0.6rem' : 0 }}>
-              {MEMBER_TIERS.map(t => {
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.15rem', flexBasis: '100%' }}>
-                  {TIER_HINT[m.tier] || ''}
+  const suggestionsBody = () => {
+    if (!proposals) return <><h3>Suggestions</h3><div className="ck-quiet">Loading…</div></>;
+    if (!proposals.length) {
+      return <><h3>Suggestions</h3><p className="ck-ws-intro">Nothing waiting. Players who can suggest edits send them here for you to approve.</p></>;
+    }
+    return (
+      <>
+        <h3>Suggestions</h3>
+        <p className="ck-ws-intro">Edits players sent for you to approve. You can change the text before approving.</p>
+        {proposals.map(p => {
+          const open = openSug === p.id;
+          const cur = entryById[p.entryId];
+          const draft = propDraft[p.id] || { name: p.name, fields: p.fields || {} };
+          const name = p.entryName || cur?.name || 'Entry';
+          const keys = Object.keys(p.fields || {});
+          const curVal = k => (typeof cur?.fields?.[k] === 'string' ? cur.fields[k] : '');
+          const changed = keys.filter(k => curVal(k) !== (p.fields[k] ?? ''));
+          const same = keys.filter(k => !changed.includes(k));
+          const nameChanged = cur && (p.name || '') !== (cur.name || '');
+          return (
+            <div className="ck-ws-sug" key={p.id}>
+              <button type="button" aria-expanded={open} onClick={() => setOpenSug(open ? null : p.id)}>
+                <span className="ck-chev"><ChevronDownIcon size={16} /></span>
+                <span className="tx">
+                  <span className="nm">{name}</span>
+                  <span className="sb">From {p.proposedBy}, {shortDate(p.proposedAt)}</span>
+                </span>
+              </button>
+              {open && (
+                <div className="bd ck-fadein">
+                  {p.note && <p className="ck-ws-quote">“{p.note}”</p>}
+                  {!cur && allEntries && <div className="ck-ws-hint" style={{ padding: '0 .25rem .75rem' }}>This entry was deleted. Approving will fail; turn it down instead.</div>}
+                  {nameChanged && (
+                    <div className="ck-ws-diff">
+                      <div className="k">Name</div>
+                      <div className="now"><span className="lbl">Now</span>{cur.name}</div>
+                      <span className="lbl">Suggested</span>
+                      <div className="ck-field"><input value={draft.name} aria-label="Suggested name"
+                        onChange={e => setPropDraft(d => ({ ...d, [p.id]: { ...d[p.id], name: e.target.value } }))} /></div>
+                    </div>
+                  )}
+                  {changed.map(k => {
+                    const lost = lostFog(curVal(k), draft.fields[k]);
+                    return (
+                      <div className="ck-ws-diff" key={k}>
+                        <div className="k">{fieldLabel(cur, k)}</div>
+                        <div className="now"><span className="lbl">Now</span>{curVal(k) ? <Plain text={curVal(k)} /> : <em>Empty</em>}</div>
+                        <span className="lbl">Suggested</span>
+                        <div className="ck-w-text"><textarea value={draft.fields[k] ?? ''} aria-label={`Suggested ${fieldLabel(cur, k)}`}
+                          onChange={e => setPropField(p.id, k, e.target.value)} /></div>
+                        {lost.length > 0 && (
+                          <div className="ck-ws-warn">
+                            <WarnIcon size={16} />
+                            <span>This leaves out {plural(lost.length, 'GM-only passage')}. {p.proposedBy} can't see GM-only text, so it wasn't in their copy.</span>
+                            <button type="button" className="ck-ghost"
+                              onClick={() => setPropField(p.id, k, `${String(draft.fields[k] || '').replace(/\s*$/, '')}\n\n${lost.join('\n\n')}`)}>
+                              Keep it
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!changed.length && !nameChanged && cur && <p className="ck-ws-same">This suggestion matches the entry as it is now.</p>}
+                  {same.length > 0 && changed.length > 0 && (
+                    <p className="ck-ws-same">{joinWords(same.map(k => fieldLabel(cur, k)))} {same.length === 1 ? 'is' : 'are'} the same.</p>
+                  )}
                 </div>
-                const on = m.tier === t;
-                return (
-                  <button key={t} type="button" onClick={() => changeTier(m.userId, t)} style={{
-                    cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
-                    letterSpacing: '0.06em', textTransform: 'uppercase', padding: '0.3rem 0.6rem',
-                    borderRadius: '999px', whiteSpace: 'nowrap',
-                    color: on ? 'var(--bg-deep)' : 'var(--text-dim)',
-                    background: on ? 'var(--accent)' : 'transparent',
-                    border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`,
-                  }}>{TIER_LABEL[t]}</button>
-                );
-              })}
-            </div>
-
-            {/* Characters in this world's campaigns, each kickable */}
-            {m.characters.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                <div style={{ ...eyebrow, fontSize: '0.55rem' }}>In this world's campaigns</div>
-                {m.characters.map(ch => (
-                  <div key={ch.id} style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
-                    padding: '0.35rem 0.5rem', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: '2px',
-                  }}>
-                    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.85rem', color: 'var(--text-primary)' }}>
-                      {ch.name}
-                      {ch.campaignName && <span style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>{`  ·  ${ch.campaignName}`}</span>}
-                    </span>
-                    <button type="button" onClick={() => kickCharacter(m.userId, ch.campaignId, ch.id)} style={{
-                      cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.55rem',
-                      letterSpacing: '0.06em', textTransform: 'uppercase', padding: '0.25rem 0.5rem',
-                      borderRadius: '999px', whiteSpace: 'nowrap', flex: '0 0 auto',
-                      color: 'var(--text-dim)', background: 'transparent', border: '1px solid var(--border)',
-                    }}>Kick</button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-
-  const campaignsBody = (
-    <div>
-      <div style={{ color: 'var(--text-dim)', fontSize: '0.88rem', marginBottom: '0.75rem', lineHeight: 1.5 }}>
-        Campaigns linked to this world. Players join with a campaign's code (from the Campaigns
-        manager on your character list); joining grants their user <strong>Read</strong> access here.
-      </div>
-      {campaignsBusy && <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading…</div>}
-      {!campaignsBusy && campaigns.length === 0 && (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>
-          No campaigns are linked to this world yet. Link one from the Campaigns manager
-          (set its World when creating or editing a campaign).
-        </div>
-      )}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-        {campaigns.map(c => (
-          <div key={c.id} style={{ border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.6rem 0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.35rem' }}>
-              <span style={{ color: 'var(--text-accent)', fontSize: '0.95rem', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {c.name || '(unnamed)'}
-                {c.status === 'archived' && <span style={{ ...eyebrow, marginLeft: '0.5rem' }}>· archived</span>}
-              </span>
-              {c.joinCode && (
-                <span title="Join code" style={{
-                  fontFamily: 'var(--font-mono)', fontSize: '0.7rem', letterSpacing: '0.1em',
-                  color: 'var(--text-primary)', background: 'var(--bg-input)',
-                  border: '1px solid var(--border)', borderRadius: '2px', padding: '0.1rem 0.45rem', flex: '0 0 auto',
-                }}>{c.joinCode}</span>
               )}
             </div>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--text-dim)', display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
-              <span>GM: {c.ownedBy}</span>
-              <span>{c.memberCount} member{c.memberCount === 1 ? '' : 's'}</span>
-              <span>{c.characterCount} character{c.characterCount === 1 ? '' : 's'}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-
-  const categoriesBody = (
-    <div>
-      <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '0.75rem', lineHeight: 1.4 }}>
-        Rename or hide categories for this world only. Hiding keeps every entry —
-        it just drops the category from the rail. The shared pack is never changed.
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-        {categories.map(c => {
-          const d = catDraft[c.id] || { label: '', hidden: false };
-          return (
-            <div key={c.id} style={{
-              display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.6rem 0.75rem',
-              border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)',
-            }}>
-              <span style={{ color: 'var(--text-dim)', flex: '0 0 auto' }}><CatIcon name={c.icon} size={17} /></span>
-              <input value={d.label} placeholder={c.baseLabel}
-                onChange={e => setCatDraft(cd => ({ ...cd, [c.id]: { ...d, label: e.target.value } }))}
-                style={{ ...inputStyle, flex: '1 1 auto' }} aria-label={`Rename ${c.baseLabel}`} />
-              <button type="button"
-                onClick={() => setCatDraft(cd => ({ ...cd, [c.id]: { ...d, hidden: !d.hidden } }))}
-                style={{
-                  cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
-                  letterSpacing: '0.08em', textTransform: 'uppercase', padding: '0.3rem 0.6rem',
-                  borderRadius: '999px', whiteSpace: 'nowrap', flex: '0 0 auto',
-                  display: 'inline-flex', alignItems: 'center', gap: '0.3rem',
-                  color: d.hidden ? 'var(--bg-deep)' : 'var(--positive)',
-                  background: d.hidden ? 'var(--neutral)' : 'transparent',
-                  border: `1px solid ${d.hidden ? 'var(--neutral)' : 'var(--positive)'}`,
-                }}>
-                {d.hidden && <EyeOffIcon size={11} />}
-                {d.hidden ? 'Hidden' : 'Shown'}
-              </button>
-            </div>
           );
         })}
-      </div>
-      <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
-        <button className="btn-primary" onClick={saveCustomize} disabled={busy}>
-          {busy ? 'Saving…' : 'Save'}
-        </button>
-        <button className="btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
-      </div>
-    </div>
-  );
+      </>
+    );
+  };
 
-  // One row renderer for both groups — the existing broken-link card, with the
-  // link rendered in whichever form it was authored so the text on screen matches
-  // the text to search for.
-  const brokenRow = (bl) => (
-    <div key={bl.key} style={{ border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.6rem 0.75rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
-        <span style={{ color: 'var(--text-dim)', textDecoration: 'underline dotted', fontSize: '0.95rem' }}>
-          [[{bl.ns ? `${bl.ns}:` : ''}{bl.name}]]
+  const linksBody = () => {
+    const row = (bl) => (
+      <div className="ck-ws-row" key={bl.key}>
+        <span className="av sq" aria-hidden="true"><LinkIcon size={17} /></span>
+        <span className="tx">
+          <span className="nm">{bl.name}</span>
+          <span className="sb">From {bl.refs.map((r, i) => (
+            <React.Fragment key={r.id}>
+              {i > 0 && (i === bl.refs.length - 1 ? ' and ' : ', ')}
+              {onNavigateEntry
+                ? <button type="button" className="ck-ws-ref" onClick={() => { onNavigateEntry(r); onClose(); }}>{r.name}</button>
+                : <span className="ck-ws-ref">{r.name}</span>}
+            </React.Fragment>
+          ))}</span>
         </span>
-        <span style={{ ...eyebrow }}>· {bl.refs.length} ref{bl.refs.length === 1 ? '' : 's'}</span>
+        <span className="n">{plural(bl.refs.length, 'link')}</span>
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
-        {bl.refs.map(r => {
-          // Clicking a ref jumps to that entry — but only when a navigator
-          // is available (WorldDetail passes one; the Worlds list has no
-          // open world to navigate, so refs are inert there).
-          const canNav = !!onNavigateEntry;
-          return canNav ? (
-            <button key={r.id} type="button"
-              onClick={() => { onNavigateEntry(r); onClose && onClose(); }}
-              style={{
-                cursor: 'pointer', background: 'var(--bg-input)', border: '1px solid var(--border)',
-                borderRadius: '2px', color: 'var(--text-accent)', fontFamily: 'var(--font-body)',
-                fontSize: '0.8rem', padding: '0.2rem 0.5rem',
-              }}>
-              {r.name}
-            </button>
-          ) : (
-            <span key={r.id} style={{
-              background: 'var(--bg-input)', border: '1px solid var(--border)',
-              borderRadius: '2px', color: 'var(--text-primary)', fontFamily: 'var(--font-body)',
-              fontSize: '0.8rem', padding: '0.2rem 0.5rem',
-            }}>
-              {r.name}
-            </span>
-          );
-        })}
-      </div>
-    </div>
-  );
-
-  const linksBody = (
-    !linksLoaded ? (
-      <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading…</div>
-    ) : brokenLinks.length === 0 ? (
-      <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>
-        No broken links — every <code>[[link]]</code> resolves.
-      </div>
-    ) : (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-        {/* Unconverted system references — the conversion worklist. Listed FIRST
-            and most-used first, because these are work to do rather than a
-            mistake to correct. */}
-        {unconvertedSys.length > 0 && (
-          <div>
-            <div style={{ ...eyebrow, marginBottom: '0.4rem' }}>
-              Unconverted system references · {unconvertedSys.length}
-            </div>
-            <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '0.75rem', lineHeight: 1.4 }}>
-              These <code>[[sys:Name]]</code> links point at mechanics that don't exist yet under
-              this world's system. Most-referenced first — add each one to the matching System
-              section and every link to it lights up at once. Nothing is broken meanwhile; an
-              unresolved link just renders as plain text.
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-              {unconvertedSys.map(brokenRow)}
-            </div>
-          </div>
-        )}
-
-        {brokenLore.length > 0 && (
-          <div>
-            <div style={{ ...eyebrow, marginBottom: '0.4rem' }}>Broken lore links · {brokenLore.length}</div>
-            <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', marginBottom: '0.75rem', lineHeight: 1.4 }}>
-              Each name below is linked from a body but has no matching entry. Create it, fix the
-              spelling, or use <code>[[Name|display]]</code> — links resolve by name, so a rename
-              breaks old references on purpose.
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-              {brokenLore.map(brokenRow)}
-            </div>
-          </div>
-        )}
-      </div>
-    )
-  );
-
-  // Mounted only while its tab is open, matching the lazy-load pattern the other
-  // sections use — the editor fetches the calendar and the entry list on mount.
-  const calendarBody = section === 'calendar' ? (
-    <WorldCalendarEditor worldId={worldId} canManage={canManage} onSaved={onSaved} />
-  ) : null;
-
-  // ---- Share link (external, read-only) -------------------------------------
-  // The same security model as a character share link — an unguessable token, an
-  // expiry, revocable here — with one deliberate difference: there is no "edit"
-  // option. A character link can be editable because it grants one person access
-  // to their own sheet; a world holds every other player's secrets, so an
-  // external link is read-only, full stop. The server takes no permission
-  // argument at all, so this isn't a UI choice that a crafted request could undo.
-  const [shares,     setShares]     = useState([]);
-  const [shareDays,  setShareDays]  = useState(7);
-  const [newLink,    setNewLink]    = useState('');
-  const [copied,     setCopied]     = useState(false);
-  const [shareBusy,  setShareBusy]  = useState(false);
-
-  useEffect(() => {
-    if (section !== 'share') return;
-    api.getWorldShares(worldId)
-      .then(list => setShares(Array.isArray(list) ? list : []))
-      .catch(() => setShares([]));
-  }, [section, worldId]);
-
-  const createShare = async () => {
-    setShareBusy(true);
-    try {
-      const share = await api.createWorldShare(worldId, shareDays);
-      if (share && share.token) {
-        setShares(prev => [...prev, share]);
-        setNewLink(`${window.location.origin}/world-share/${share.token}`);
-        setCopied(false);
-      }
-    } catch { /* leave the list as it was */ }
-    setShareBusy(false);
+    );
+    return (
+      <>
+        <h3>Links to fix</h3>
+        {!linksReady ? <div className="ck-quiet">Checking links…</div>
+          : brokenLinks.length === 0 ? <p className="ck-ws-intro">Every link leads somewhere.</p>
+          : (
+            <>
+              <p className="ck-ws-intro">Links that don't lead anywhere yet. Players see them as plain text until they do.</p>
+              {unwrittenRules.length > 0 && (
+                <>
+                  <div className="ck-ws-h4">Rules not written yet<span className="n">most used first</span></div>
+                  <div className="ck-ws-hint" style={{ padding: '0 .25rem .4rem' }}>Add each one under Rules and every link to it starts working.</div>
+                  <div className="ck-ws-rows">{unwrittenRules.map(row)}</div>
+                </>
+              )}
+              {brokenLore.length > 0 && (
+                <>
+                  <div className="ck-ws-h4">No entry with this name</div>
+                  <div className="ck-ws-hint" style={{ padding: '0 .25rem .4rem' }}>Usually a typo, or an entry that was renamed.</div>
+                  <div className="ck-ws-rows">{brokenLore.map(row)}</div>
+                </>
+              )}
+            </>
+          )}
+      </>
+    );
   };
 
-  const revokeShare = async (token) => {
-    try { await api.revokeWorldShare(worldId, token); } catch { return; }
-    setShares(prev => prev.filter(s => s.token !== token));
-    setNewLink(prev => (prev.endsWith(token) ? '' : prev));
-  };
-
-  const shareBody = section === 'share' && (
-    <div>
-      <div style={{ fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5, marginBottom: '1rem' }}>
-        A share link lets someone read this world without an account. They see exactly
-        what your most restricted player sees: shared entries only — hidden entries and
-        every <code>||GM-only||</code> passage are stripped by the server before the page
-        is built. Campaigns, join codes, members and the settings panel are never reachable.
-        Links are <strong>read-only</strong>; there is no editable version.
-      </div>
-
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <div>
-          <label style={labelStyle}>Expires in</label>
-          <select value={shareDays} onChange={e => setShareDays(Number(e.target.value))}
-            style={{ ...inputStyle, width: 'auto' }}>
-            {[1, 3, 7, 30, 90].map(d => <option key={d} value={d}>{d} {d === 1 ? 'day' : 'days'}</option>)}
-          </select>
-        </div>
-        <button className="btn-primary" disabled={shareBusy} onClick={createShare}>
-          {shareBusy ? 'Creating…' : 'Create link'}
-        </button>
-      </div>
-
-      {newLink && (
-        <div style={{ border: '1px solid var(--border)', borderRadius: 2, padding: '0.6rem 0.75rem', marginBottom: '1rem' }}>
-          <div style={eyebrow}>New link</div>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginTop: 6 }}>
-            <input readOnly value={newLink} style={{ ...inputStyle, flex: 1, minWidth: 0 }}
-              onFocus={e => e.target.select()} />
-            <button className="btn-ghost" onClick={() => {
-              navigator.clipboard.writeText(newLink);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 2000);
-            }}>{copied ? 'Copied' : 'Copy'}</button>
-          </div>
-        </div>
-      )}
-
-      <div style={eyebrow}>Active links · {shares.length}</div>
-      {shares.length === 0 ? (
-        <div style={{ fontSize: 13, color: 'var(--text-dim)', marginTop: 6 }}>
-          No active links. Anyone outside this world can't reach it.
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: 6 }}>
-          {shares.map(sh => (
-            <div key={sh.token} style={{
-              display: 'flex', alignItems: 'center', gap: '0.5rem',
-              border: '1px solid var(--border)', borderRadius: 2, padding: '0.4rem 0.6rem',
-            }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-primary)',
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  /world-share/{sh.token}
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 2 }}>
-                  Read-only · expires {new Date(sh.expiresAt).toLocaleDateString()}
-                </div>
-              </div>
-              <button className="btn-ghost" style={{ fontSize: 12 }}
-                onClick={() => navigator.clipboard.writeText(`${window.location.origin}/world-share/${sh.token}`)}>
-                Copy
-              </button>
-              <button className="btn-ghost" style={{ fontSize: 12, color: 'var(--danger)' }}
-                onClick={() => revokeShare(sh.token)}>
-                Revoke
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+  const calendarBody = () => (
+    <WorldCalendarEditor worldId={worldId} canManage={canManage} onSaved={onSaved}
+      showNote={showNote} onDirtyChange={setCalDirty} footerSlot={calFoot} />
   );
 
-  const bodyFor = { general: generalBody, access: accessBody, campaigns: campaignsBody, categories: categoriesBody, calendar: calendarBody, share: shareBody, proposals: proposalsBody, links: linksBody };
-  const activeSection = SECTIONS.find(s => s.id === section) || SECTIONS[0];
-  const headerCount =
-    section === 'access' && members.length ? ` · ${members.length}`
-    : section === 'campaigns' && campaigns.length ? ` · ${campaigns.length}`
-    : section === 'proposals' && proposals.length ? ` · ${proposals.length}`
-    : section === 'links' && brokenLinks.length ? ` · ${brokenLinks.length}`
-    : '';
+  const BODY = {
+    general: generalBody, members: membersBody, campaigns: campaignsBody, share: shareBody,
+    categories: categoriesBody, calendar: calendarBody, suggestions: suggestionsBody, links: linksBody,
+  };
 
+  // ── Footer: the open section's one filled button ───────────────────────────
+  const saveFooter = (isDirty, onSave, onCancel, disabled) => (
+    <>
+      {isDirty && <span className="hint">Not saved yet</span>}
+      {isDirty && <button type="button" className="ck-ghost" onClick={onCancel} disabled={busy}>Cancel</button>}
+      <button type="button" className="ck-primary" onClick={onSave} disabled={!isDirty || busy || disabled}>{busy ? 'Saving…' : 'Save'}</button>
+    </>
+  );
+  const openProposal = proposals?.find(p => p.id === openSug);
+  let footer = null;
+  const showSection = !isPhone || page === 'section';
+  if (showSection) {
+    if (section === 'general') footer = saveFooter(generalDirty, saveGeneral, cancelGeneral, !draftName.trim());
+    else if (section === 'categories' && categories) footer = saveFooter(catDirty, saveCategories, () => seedCatDraft(categories));
+    else if (section === 'calendar') footer = <div ref={setCalFoot} style={{ display: 'contents' }} />;
+    else if (section === 'suggestions' && openProposal) {
+      footer = (
+        <>
+          <button type="button" className="ck-ghost" onClick={() => turnDown(openProposal)} disabled={busy}>Turn down</button>
+          <button type="button" className="ck-primary" onClick={() => approve(openProposal)} disabled={busy || !entryById[openProposal.entryId]}>
+            {busy ? 'Approving…' : 'Approve'}
+          </button>
+        </>
+      );
+    }
+  }
+
+  const nav = (
+    <nav className="ck-ws-nav" aria-label="Settings sections">
+      {GROUPS.map(([group, list]) => (
+        <React.Fragment key={group}>
+          <div className="ck-w-sec">{group}</div>
+          {list.map(([id, label, Icon]) => {
+            const n = counts[id];
+            return (
+              <button type="button" key={id} className="ck-w-item" onClick={() => openSection(id)}
+                aria-current={!isPhone && section === id ? 'true' : undefined}>
+                <Icon size={17} />
+                <span className="txt"><span className="lb">{label}</span><span className="sm">{summary[id]}</span></span>
+                {n ? <span className={'n' + (id === 'suggestions' ? ' todo' : '')}>{n}</span> : null}
+                {isPhone && <span className="go"><ChevronRightIcon size={16} /></span>}
+              </button>
+            );
+          })}
+        </React.Fragment>
+      ))}
+    </nav>
+  );
+
+  const onSectionPage = isPhone && page === 'section';
   return (
-    // §4.10: shared modal shell — the panel never scrolls; only the nav + the
-    // active section's content scroll (each with overscroll containment).
-    <div onClick={onClose} className="keep-modal-overlay">
-      <div onClick={e => e.stopPropagation()} className="keep-modal" style={{ maxWidth: 760 }}>
-        {/* Modal header */}
-        <div className="keep-modal-header" style={{
-          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          padding: '1rem 1.25rem', borderBottom: '1px solid var(--border)',
-        }}>
-          <div style={eyebrow}>
-            World settings{world?.name ? ` · ${world.name}` : ''}
-          </div>
-          <button className="btn-ghost" onClick={onClose}>Close</button>
-        </div>
-
-        {/* Two columns: left section nav + right content. This row is the modal's
-            flexible region; each column scrolls independently. */}
-        <div style={{ display: 'flex', minHeight: 0, flex: '1 1 auto' }}>
-          {/* Left nav — a vertical list of section labels with an active state. */}
-          <div style={{
-            flex: '0 0 auto', width: 168, borderRight: '1px solid var(--border)',
-            padding: '0.75rem 0.5rem', display: 'flex', flexDirection: 'column', gap: '0.15rem',
-            overflowY: 'auto', overscrollBehavior: 'contain',
-          }}>
-            {SECTIONS.map(s => {
-              const on = s.id === section;
-              // §4.9: the Proposals row carries a pending-count badge.
-              const badge = s.id === 'proposals' && propCount ? propCount : null;
-              return (
-                <button key={s.id} type="button" onClick={() => setSection(s.id)} style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem',
-                  width: '100%', textAlign: 'left', cursor: 'pointer',
-                  padding: '0.5rem 0.6rem', borderRadius: '2px',
-                  background: on ? 'var(--bg-raised)' : 'transparent',
-                  border: 'none', borderLeft: `2px solid ${on ? 'var(--accent)' : 'transparent'}`,
-                  color: on ? 'var(--text-accent)' : 'var(--text-primary)',
-                  fontFamily: 'var(--font-body)', fontSize: '0.9rem',
-                }}>
-                  <span>{s.label}</span>
-                  {badge && (
-                    <span style={{
-                      fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--bg-deep)',
-                      background: 'var(--accent)', borderRadius: '999px', padding: '0.1rem 0.4rem', lineHeight: 1.4, flex: '0 0 auto',
-                    }}>{badge}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Right content — the scrolling body for the active section. */}
-          <div className="keep-modal-body" style={{ minWidth: 0, padding: '1.25rem' }}>
-            <div style={{ ...eyebrow, marginBottom: '1rem' }}>{activeSection.label}{headerCount}</div>
-            {bodyFor[section]}
-          </div>
-        </div>
-      </div>
-    </div>
+    <>
+      <Dialog size="ws" onClose={requestClose}
+        title={onSectionPage ? LABEL[section] : 'World settings'}
+        sub={onSectionPage ? undefined : world?.name}
+        titleHidden={onSectionPage}
+        lead={onSectionPage && (
+          <button type="button" className="ck-w-back" onClick={goBack}><ChevronLeftIcon size={18} />Settings</button>
+        )}
+        footer={footer}>
+        {(!isPhone || page === 'index') && nav}
+        {showSection && (
+          <div className="ck-ws-body ck-fadein" ref={bodyRef} key={section}>{BODY[section]()}</div>
+        )}
+      </Dialog>
+      {confirm && (
+        <Dialog size="sm" title={confirm.title} onClose={() => setConfirm(null)}
+          footer={(
+            <>
+              <button type="button" className="ck-ghost" onClick={() => setConfirm(null)}>Cancel</button>
+              <button type="button" className="ck-primary" autoFocus onClick={() => { const y = confirm.onYes; setConfirm(null); y(); }}>{confirm.yes}</button>
+            </>
+          )}>
+          <p className="ck-ws-intro" style={{ padding: '0 .5rem', margin: 0 }}>{confirm.body}</p>
+        </Dialog>
+      )}
+      {!parentShowNote && own.el}
+    </>
   );
+}
+
+function joinWords(list) {
+  return list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
 }

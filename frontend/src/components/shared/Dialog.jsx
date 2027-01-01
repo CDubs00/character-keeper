@@ -7,7 +7,8 @@ import { XIcon } from './Icons';
  * A title (plus an optional `sub` line, usually the character's name), a ×
  * button, a scrolling body, and an optional `footer` that holds the window's
  * one filled button. `header` slots something between the title and the body
- * (the Admin tabs).
+ * (the Admin tabs). `lead` goes before the title (a phone back button), and
+ * `titleHidden` keeps the title for screen readers only.
  *
  * size: 'sm' (460 wide) or 'md' (560 wide) size to their content and rise
  * from the bottom on a phone; 'lg' is the fixed-height Admin window.
@@ -17,7 +18,7 @@ import { XIcon } from './Icons';
  * inline form that stops the key keeps the window open. Focus starts on the
  * first autoFocus field, else on ×, and goes back where it was on close.
  */
-export default function Dialog({ title, sub, size = 'sm', onClose, footer, header, children }) {
+export default function Dialog({ title, sub, size = 'sm', onClose, footer, header, lead, titleHidden, children }) {
   const id = useId();
   const boxRef = useRef(null);
   const closeRef = useRef(null);
@@ -40,7 +41,9 @@ export default function Dialog({ title, sub, size = 'sm', onClose, footer, heade
       <div className="ck-scrim" onClick={() => onCloseRef.current()} />
       <div ref={boxRef} className={'ck-dlg ck' + (size === 'lg' ? '' : ' ' + size)} role="dialog" aria-modal="true" aria-labelledby={id}>
         <div className="ck-dlg-h">
-          <h2 id={id}>{title}{sub && <span className="sub">{sub}</span>}</h2>
+          {lead}
+          <h2 id={id} className={titleHidden ? 'ck-sr' : undefined}>{title}{sub && <span className="sub">{sub}</span>}</h2>
+          {titleHidden && <span style={{ flex: 1 }} />}
           <button ref={closeRef} type="button" className="ck-icon-btn" onClick={() => onCloseRef.current()} aria-label="Close" title="Close">
             <XIcon size={18} />
           </button>

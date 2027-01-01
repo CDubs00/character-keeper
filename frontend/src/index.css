@@ -1359,3 +1359,153 @@ button.ck-w-scene-t { display: flex; align-items: center; gap: .5rem; flex: 1; m
 /* World page fold arrows: down when open, right when folded (the account
    menu's "flip when open" rule above must not apply here). */
 .ck-w-sec[aria-expanded="true"] .ck-chev, .ck-w-scene [aria-expanded="true"] .ck-chev { transform: none; }
+
+/* ═══ World settings window (ux-playbook round, step 5) ══════════════════════
+   WorldSettingsModal.jsx + WorldCalendarEditor.jsx. A wider Dialog with the
+   section list on the left; on a phone the list is its own page. */
+.ck-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ck-dlg.ws { width: min(880px, calc(100vw - 2rem)); height: min(700px, calc(100vh - 3rem)); }
+.ck-dlg.ws .ck-dlg-b { padding: 0; overflow: hidden; display: grid; grid-template-columns: 208px minmax(0, 1fr); }
+.ck-dlg.ws .ck-dlg-b.one { grid-template-columns: minmax(0, 1fr); }
+.ck-dlg.ws .ck-dlg-f { padding: .6rem 1.5rem 1.1rem 1rem; }
+.ck-dlg-h .ck-w-back { margin-left: -.6rem; font-size: 1rem; }
+.ck-ws-nav { overflow-y: auto; overscroll-behavior: contain; padding: .5rem .5rem 1rem 1rem; }
+.ck-ws-nav .ck-w-sec { padding-top: .9rem; font-size: .9rem; }
+.ck-ws-nav .ck-w-sec:first-child { padding-top: .25rem; }
+.ck-ws-nav .ck-w-item .txt { flex: 1; min-width: 0; }
+.ck-ws-nav .ck-w-item .txt .lb { display: block; }
+.ck-ws-nav .ck-w-item .sm { display: none; }
+.ck-ws-nav .n.todo { color: var(--bg-deep); background: var(--accent); border-radius: var(--pill); padding: 0 .45rem; font-size: .78rem; line-height: 1.5; }
+.ck-ws-body { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .5rem 1.5rem 1.5rem 1rem; }
+.ck-ws-body h3 { font-family: var(--font-body); font-size: 1.2rem; font-weight: 600; letter-spacing: 0; color: var(--text-primary); margin: .35rem 0 .2rem; }
+.ck-ws-intro { color: var(--text-secondary); font-size: .98rem; line-height: 1.5; margin: 0 0 1rem; max-width: 60ch; }
+.ck-ws-h4 { display: flex; align-items: baseline; gap: .5rem; font-size: 1.02rem; font-weight: 600; color: var(--text-primary); margin: 1.4rem 0 .35rem .25rem; }
+.ck-ws-h4 .n { margin-left: auto; font-weight: 400; color: var(--text-dim); font-size: .88rem; }
+.ck-ws-hint { color: var(--text-dim); font-size: .88rem; padding: .35rem .5rem 0; line-height: 1.45; }
+.ck-ws-hint code { font-family: var(--font-mono); font-size: .82rem; color: var(--text-secondary); background: none; padding: 0; }
+.ck-ws-err { color: var(--danger); font-size: .92rem; padding: .5rem .5rem 0; }
+
+/* Forms */
+.ck-ws-form { display: flex; flex-direction: column; gap: .2rem; max-width: 560px; }
+.ck-ws-form .ck-lbl { padding-top: .7rem; }
+.ck-ws-form .ck-field { height: 40px; }
+.ck-ws-form .ck-w-text textarea { min-height: 84px; }
+.ck-ws-back { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.ck-ws-back .pv { position: relative; width: 224px; height: 126px; border-radius: 12px; overflow: hidden; background: var(--bg-input); flex: none;
+                  display: flex; align-items: flex-end; padding: .6rem .75rem; }
+.ck-ws-back .pv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ck-ws-back .pv::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--bg-deep) 82%, transparent); }
+.ck-ws-back .pv.none::after { display: none; }
+.ck-ws-back .pv span { position: relative; z-index: 1; font-family: var(--font-display); color: var(--text-primary); font-size: 1rem; }
+.ck-ws-back .pv.none span { color: var(--text-dim); font-family: var(--font-body); font-size: .9rem; }
+.ck-ws-back .acts { display: flex; flex-direction: column; align-items: flex-start; gap: .25rem; }
+
+/* Rows: members, campaigns, links, categories, months */
+.ck-ws-rows { display: flex; flex-direction: column; gap: 2px; }
+.ck-ws-row { display: flex; align-items: center; gap: .75rem; min-height: 56px; padding: .45rem .5rem .45rem .75rem; border-radius: 12px;
+             transition: background-color var(--d1) var(--ease-out), opacity var(--d2) var(--ease-out); }
+.ck-ws-row:hover { background: var(--plate); }
+.ck-ws-row .av { width: 36px; height: 36px; border-radius: 50%; flex: none; background: var(--bg-raised); color: var(--text-accent);
+                 display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-size: 1rem; }
+.ck-ws-row .av.sq { border-radius: 10px; color: var(--text-secondary); }
+.ck-ws-row .tx { flex: 1; min-width: 0; text-align: left; }
+.ck-ws-row .nm { display: block; font-size: 1.02rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-ws-row .sb { display: block; font-size: .9rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-ws-row .n { color: var(--text-dim); font-size: .9rem; white-space: nowrap; }
+.ck-ws-row.off { opacity: .55; }
+.ck-ws-row.off:hover, .ck-ws-row.off:focus-within { opacity: 1; }
+.ck-ws-ref { color: var(--text-accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; }
+button.ck-ws-ref:hover { text-decoration-color: var(--accent); }
+span.ck-ws-ref { color: var(--text-primary); text-decoration: none; }
+.ck-ws-sub { display: flex; align-items: center; gap: .5rem; min-height: 40px; padding: 0 .5rem 0 3.6rem; border-radius: 10px; color: var(--text-secondary); font-size: .95rem; }
+.ck-ws-sub:hover { background: var(--plate); }
+.ck-ws-sub .tx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-ws-sub .tx b { color: var(--text-primary); font-weight: 400; }
+
+/* Access level button + its two-line menu rows */
+.ck-ws-tier { height: 32px; padding: 0 .55rem 0 .8rem; border-radius: var(--pill); display: inline-flex; align-items: center; gap: .25rem;
+              color: var(--text-secondary); font-size: .92rem; white-space: nowrap; transition: background-color var(--d1) var(--ease-out), color var(--d1) var(--ease-out); }
+.ck-ws-tier:hover, .ck-ws-tier[aria-expanded="true"] { background: var(--bg-raised); color: var(--text-primary); }
+.ck-ws-tier:active { transform: scale(.97); }
+.ck-ws-tier.co { color: var(--text-accent); }
+.ck-menu button:has(.ck-ws-two) { align-items: flex-start; padding-top: .45rem; padding-bottom: .45rem; }
+.ck-ws-two { display: flex; flex-direction: column; }
+.ck-ws-two .d { font-size: .82rem; color: var(--text-secondary); white-space: normal; max-width: 240px; line-height: 1.35; }
+
+/* A name field that reads as text until you point at it */
+.ck-ws-inline { flex: 1; min-width: 0; height: 36px; border-radius: 10px; background: transparent; border: 0; box-shadow: none; padding: 0 .55rem;
+                font-family: var(--font-body); font-size: 1.02rem; color: var(--text-primary); transition: background-color var(--d1) var(--ease-out); }
+.ck-ws-inline:hover { background: var(--bg-input); }
+.ck-ws-inline:focus { background: var(--bg-input); box-shadow: 0 0 0 1px var(--border-bright); outline: none; border: 0; }
+.ck-ws-inline::placeholder { color: var(--text-primary); opacity: 1; }
+.ck-ws-inline:disabled { background: none; }
+.ck-ws-inline.num { flex: none; width: 60px; text-align: right; font-variant-numeric: tabular-nums; }
+.ck-ws-was { color: var(--text-dim); font-size: .85rem; white-space: nowrap; }
+
+/* Share links */
+.ck-ws-make { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin: 0 0 1rem .25rem; }
+.ck-ws-make .ck-field { height: 36px; width: auto; }
+.ck-ws-make .ck-field select { width: auto; }
+.ck-ws-url { font-family: var(--font-mono); font-size: .88rem; }
+
+/* Calendar */
+.ck-ws-toggle { display: flex; align-items: center; gap: 1rem; padding: .6rem .75rem; border-radius: 12px; }
+.ck-ws-toggle .tx { flex: 1; min-width: 0; }
+.ck-ws-toggle .nm { display: block; font-size: 1.02rem; color: var(--text-primary); }
+.ck-ws-toggle .sb { display: block; font-size: .9rem; color: var(--text-secondary); }
+.ck-ws-example { padding: .25rem .75rem .5rem; }
+.ck-ws-example .d { font-family: var(--font-display); font-size: 1.35rem; color: var(--text-primary); }
+.ck-ws-example .w { color: var(--text-secondary); font-size: .92rem; }
+.ck-ws-month { min-height: 44px; padding: 0 .35rem 0 .5rem; gap: .35rem; }
+.ck-ws-month .i { width: 1.6rem; text-align: right; color: var(--text-dim); font-size: .85rem; font-variant-numeric: tabular-nums; flex: none; }
+.ck-ws-month .wk { width: 6rem; color: var(--text-dim); font-size: .85rem; white-space: nowrap; flex: none; }
+.ck-ws-chips { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0 .25rem; }
+.ck-ws-chip { display: inline-flex; align-items: center; height: 32px; border-radius: var(--pill); background: var(--plate); padding: 0 .2rem 0 .1rem; }
+.ck-ws-chip input { height: 30px; border: 0; background: none; box-shadow: none; padding: 0 .55rem; font-family: var(--font-body); font-size: .95rem; color: var(--text-primary); border-radius: var(--pill); }
+.ck-ws-chip input:focus { outline: none; box-shadow: 0 0 0 1px var(--border-bright); border: 0; }
+.ck-ws-chip button { width: 24px; height: 24px; border-radius: 50%; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; opacity: 0; transition: opacity var(--d1) var(--ease-out); }
+.ck-ws-chip:hover button, .ck-ws-chip:focus-within button { opacity: 1; }
+.ck-ws-chip button:hover { color: var(--text-primary); background: var(--bg-raised); }
+.ck-ws-line { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .35rem .75rem; color: var(--text-secondary); }
+.ck-ws-line .ck-field { height: 36px; width: 96px; }
+.ck-ws-line .ck-field.wide { width: auto; }
+.ck-ws-line .ck-ghost { height: 30px; padding: 0 .6rem; }
+.ck-ws-warn { display: flex; gap: .6rem; align-items: flex-start; padding: .6rem .75rem; border-radius: 12px; color: var(--text-primary); font-size: .95rem; line-height: 1.45;
+              background: color-mix(in srgb, var(--accent) 10%, transparent); margin: .5rem 0; }
+.ck-ws-warn.bad { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.ck-ws-warn > svg { color: var(--text-accent); flex: none; margin-top: 2px; }
+.ck-ws-warn.bad > svg { color: var(--danger); }
+.ck-ws-warn ul { margin: .2rem 0 0; padding-left: 1.1rem; }
+.ck-ws-warn .ck-ghost { height: 30px; margin-left: auto; flex: none; color: var(--text-accent); }
+
+/* Suggestions */
+.ck-ws-sug > button { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 56px; padding: .45rem .75rem; border-radius: 12px; text-align: left; }
+.ck-ws-sug > button:hover { background: var(--plate); }
+.ck-ws-sug > button .ck-chev { transform: rotate(-90deg); color: var(--text-dim); }
+.ck-ws-sug > button[aria-expanded="true"] .ck-chev { transform: none; }
+.ck-ws-sug > button .tx { flex: 1; min-width: 0; }
+.ck-ws-sug > button .nm { display: block; font-size: 1.02rem; color: var(--text-primary); }
+.ck-ws-sug > button .sb { display: block; font-size: .9rem; color: var(--text-secondary); }
+.ck-ws-sug .bd { padding: .25rem .25rem .5rem 2.6rem; }
+.ck-ws-quote { color: var(--text-primary); font-style: italic; margin: 0 0 .75rem .25rem; }
+.ck-ws-diff { margin-bottom: 1rem; }
+.ck-ws-diff .k { font-weight: 600; color: var(--text-primary); margin: 0 0 .3rem .25rem; }
+.ck-ws-diff .now { color: var(--text-secondary); font-size: .95rem; line-height: 1.55; padding: .1rem .75rem .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ck-ws-diff .lbl { color: var(--text-dim); font-size: .85rem; display: block; margin-bottom: .15rem; }
+.ck-ws-diff > .lbl { padding-left: .25rem; }
+.ck-ws-diff .ck-w-text textarea { min-height: 96px; }
+.ck-ws-diff .ck-field { height: 40px; }
+.ck-ws-same { color: var(--text-dim); font-size: .92rem; margin: 0 0 .75rem .25rem; }
+
+@media (max-width: 600px) {
+  .ck-dlg.ws { width: 100%; height: 100%; }
+  .ck-dlg.ws .ck-dlg-b { grid-template-columns: minmax(0, 1fr); }
+  .ck-dlg.ws .ck-dlg-f { padding: .6rem 1rem calc(1rem + env(safe-area-inset-bottom)); }
+  .ck-ws-nav { padding: .25rem .5rem 1rem; }
+  .ck-ws-nav .ck-w-item { min-height: 50px; font-size: 1.05rem; }
+  .ck-ws-nav .ck-w-item .sm { display: block; color: var(--text-secondary); font-size: .88rem; }
+  .ck-ws-body { padding: .25rem .75rem 1.25rem .5rem; }
+  .ck-ws-sub { padding-left: 3.25rem; }
+  .ck-ws-sug .bd { padding-left: .25rem; }
+  .ck-ws-month .wk, .ck-ws-row .n.hide-ph { display: none; }
+}

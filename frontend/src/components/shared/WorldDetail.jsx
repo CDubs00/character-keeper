@@ -2895,6 +2895,9 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
         refreshCalendar();
       }}
       onNavigateEntry={goToEntry}
+      onOpenCampaign={selectCampaign}
+      showNote={showNote}
+      withUndo={withUndo}
       onSaved={(payload) => {
         if (payload?.world) setWorld(w => ({ ...payload.world, role: payload.world.role || w?.role }));
         if (payload?.categories) applyCategoryConfig(payload.categories);
