@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worlds list v2 (proposal)</title>
+<!-- Real stylesheet: the page uses the same bar, rows, groups, menu, note and
+     window classes as the redesigned Character List. The few new pieces below
+     are prefixed wl- and move into index.css when built. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101w">
+<style>
+/* A world row: a wider picture (backdrops are landscape), otherwise a normal .ck-row. */
+.ck-row.wl { grid-template-columns: 64px minmax(0,1fr) auto; }
+.wl-pic { width: 64px; height: 40px; border-radius: 10px; background: var(--bg-raised); color: var(--text-accent); overflow: hidden;
+          font-family: var(--font-display); font-size: 1.05rem; display: flex; align-items: center; justify-content: center; }
+.wl-pic img { width: 100%; height: 100%; object-fit: cover; }
+.ck-row.off .wl-pic { opacity: .6; }
+.ck-row.off .ck-name { color: var(--text-secondary); }
+.ck-meta > .owner { flex-shrink: 0; }
+.wl-empty { padding: 2.5rem .75rem; color: var(--text-secondary); font-size: 1rem; line-height: 1.5; max-width: 46ch; }
+.wl-empty b { display: block; color: var(--text-primary); font-size: 1.1rem; font-weight: 600; margin-bottom: .25rem; }
+.wl-form .ck-lbl { padding-top: .6rem; }
+.wl-form .ck-field { height: 40px; margin: 0 .5rem; }
+.wl-form .ck-w-text { margin: 0 .5rem; }
+.wl-form .ck-w-text textarea { min-height: 84px; }
+.wl-form .ck-ws-back { margin: 0 .5rem; }
+.wl-hint { color: var(--text-dim); font-size: .88rem; padding: .35rem 1rem 0; line-height: 1.45; }
+@media (max-width: 600px) {
+  .ck-row.wl { grid-template-columns: 52px minmax(0,1fr) auto; }
+  .wl-pic { width: 52px; height: 36px; }
+  .wl-form .ck-ws-back .pv { width: 160px; height: 90px; }
+}
+</style>
+</head>
+<body>
+<div class="ck ck-page" id="page"></div>
+<input type="file" id="bd-file" accept="image/png,image/jpeg,image/webp" hidden>
+
+<script type="module">
+import { applyTheme } from '../../frontend/src/theme.js';
+import { ICON_SVG } from '../world/icons.js';
+import { WORLDS, ROLE_LABEL } from './data.js';
+
+const qs = new URLSearchParams(location.search);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const real = (n, s) => (ICON_SVG[n] || ICON_SVG.FileIcon).replaceAll('__S__', s);
+const clone = o => JSON.parse(JSON.stringify(o));
+
+let worlds = clone(WORLDS), showArchived = false;
+const page = document.getElementById('page');
+
+/* ── Page ── */
+function row(w) {
+  const mine = w.role === 'owner', off = w.status === 'archived';
+  const pic = w.backdrop ? `<img src="${esc(w.backdrop)}" alt="">` : esc(w.name.trim().charAt(0).toUpperCase());
+  // Someone else's world: access + owner first (they never shorten), then the description.
+  const desc = `<span><span class="t">${esc(w.description || '')}</span></span>`;
+  const meta = mine ? [desc] : [
+    `<span class="ck-badge" title="Your access">${esc(ROLE_LABEL[w.role] || 'Can read')}</span>`,
+    `<span class="owner" title="Owner">${real('UserIcon', 13)}<span class="t">${esc(w.owner)}</span></span>`,
+    desc];
+  return `<div class="ck-row wl${off ? ' off' : ''}" role="link" tabindex="0" data-open="${w.id}" aria-label="Open ${esc(w.name)}">
+    <div class="wl-pic" aria-hidden="true">${pic}</div>
+    <div style="min-width:0"><div class="ck-name">${esc(w.name)}</div><div class="ck-meta">${meta.join('')}</div></div>
+    <div class="ck-right">
+      ${mine ? `<button type="button" class="ck-icon-btn" data-menu="${w.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(w.name)}">${real('DotsIcon', 16)}</button>` : ''}
+      ${real('ChevronRightIcon', 16)}
+    </div>
+  </div>`;
+}
+function render() {
+  const yours = worlds.filter(w => w.role === 'owner' && w.status !== 'archived');
+  const shared = worlds.filter(w => w.role !== 'owner');
+  const archived = worlds.filter(w => w.role === 'owner' && w.status === 'archived');
+  const scrolled = page.querySelector('.ck-bar.scrolled') ? ' scrolled' : '';
+  page.innerHTML = `
+    <header class="ck-bar${scrolled}">
+      <button type="button" class="ck-icon-btn" id="back" aria-label="Back to characters" title="Back to characters">${real('ChevronLeftIcon', 18)}</button>
+      <h1>Worlds</h1>
+      <button type="button" class="ck-primary" id="new">${real('PlusIcon', 15)}<span>New<span class="long"> world</span></span></button>
+    </header>
+    <div class="ck-list">
+      ${!yours.length && !shared.length && !archived.length ? `<p class="wl-empty"><b>No worlds yet</b>A world holds your setting: places, people, history and the campaigns played in it.</p>` : ''}
+      ${yours.length ? `<section class="ck-group"><div class="ck-rows">${yours.map(row).join('')}</div></section>` : ''}
+      ${shared.length ? `<section class="ck-group"><div class="ck-group-h">${real('UsersIcon', 16)}<h2>Shared with you</h2></div><div class="ck-rows">${shared.map(row).join('')}</div></section>` : ''}
+      ${archived.length ? `<section class="ck-group"><div class="ck-group-h">
+          <button type="button" class="ck-disclose" id="arch" aria-expanded="${showArchived}"><span class="ck-chev">${real('ChevronDownIcon', 14)}</span>Archived <span class="n">${archived.length}</span></button></div>
+        ${showArchived ? `<div class="ck-rows ck-fadein">${archived.map(row).join('')}</div>` : ''}</section>` : ''}
+    </div>`;
+}
+addEventListener('scroll', () => page.querySelector('.ck-bar')?.classList.toggle('scrolled', scrollY > 4), { passive: true });
+
+/* ── Menu (same look and behaviour as ActionMenu) ── */
+let openMenu = null;
+function closeMenu(focus) { if (!openMenu) return; openMenu.el.remove(); openMenu.btn.setAttribute('aria-expanded', 'false'); if (focus) openMenu.btn.focus(); openMenu = null; }
+function showMenu(btn, items, onPick) {
+  closeMenu();
+  const el = document.createElement('div'); el.className = 'ck-menu'; el.setAttribute('role', 'menu');
+  el.innerHTML = items.map(it => it === '-' ? '<hr>'
+    : `<button role="menuitem" class="${it.danger ? 'danger' : ''}" data-k="${it.k}">${real(it.i, 15)}${esc(it.label)}</button>`).join('');
+  document.body.appendChild(el);
+  const r = btn.getBoundingClientRect(), m = el.getBoundingClientRect(), below = r.bottom + 6 + m.height < innerHeight;
+  el.style.top = (below ? r.bottom + 6 : r.top - 6 - m.height) + 'px';
+  el.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
+  btn.setAttribute('aria-expanded', 'true');
+  openMenu = { el, btn, at: Date.now() }; el.querySelector('button')?.focus({ preventScroll: true });
+  el.addEventListener('click', e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k) { closeMenu(true); onPick(k); } });
+}
+document.addEventListener('pointerdown', e => { if (openMenu && !openMenu.el.contains(e.target) && !openMenu.btn.contains(e.target)) closeMenu(); });
+document.addEventListener('scroll', () => { if (openMenu && Date.now() - openMenu.at > 250) closeMenu(); }, { capture: true, passive: true });
+
+/* ── Note with Undo (the app sends the change only after the note goes) ── */
+let noteTimer;
+function note(text, undo) {
+  document.querySelector('.ck-note')?.remove(); clearTimeout(noteTimer);
+  const n = document.createElement('div'); n.className = 'ck-note'; n.setAttribute('role', 'status');
+  n.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  document.body.appendChild(n);
+  if (undo) n.querySelector('button').onclick = () => { n.remove(); undo(); };
+  noteTimer = setTimeout(() => n.remove(), undo ? 5000 : Math.max(2200, text.length / 17 * 1000));
+}
+function withUndo(text, apply) {
+  const before = clone(worlds); apply(); render();
+  note(text, () => { worlds = before; render(); });
+}
+
+function rowMenu(btn, w) {
+  const off = w.status === 'archived';
+  showMenu(btn, [
+    { k: 'settings', label: 'Settings', i: 'GearIcon' },
+    off ? { k: 'restore', label: 'Restore', i: 'RefreshIcon' } : { k: 'archive', label: 'Archive', i: 'BoxIcon' },
+    '-',
+    { k: 'delete', label: 'Delete', i: 'TrashIcon', danger: true },
+  ], k => {
+    if (k === 'settings') note(`World settings opens here (see the World settings mock)`);
+    if (k === 'archive') withUndo(`Archived ${w.name}`, () => { w.status = 'archived'; });
+    if (k === 'restore') withUndo(`Restored ${w.name}`, () => { w.status = 'active'; });
+    if (k === 'delete') withUndo(`Deleted ${w.name}`, () => { worlds = worlds.filter(x => x.id !== w.id); });
+  });
+}
+
+/* ── New world window ── */
+let form = null;   // { name, description, backdrop }
+const dirty = () => form && (form.name.trim() || form.description.trim() || form.backdrop);
+function renderForm(keepFocus) {
+  const f = form, had = document.activeElement?.id;
+  document.getElementById('nw')?.remove();
+  if (!f) return;
+  const wrap = document.createElement('div'); wrap.id = 'nw';
+  wrap.innerHTML = `<div class="ck-scrim" data-scrim></div>
+    <div class="ck-dlg md ck" role="dialog" aria-modal="true" aria-labelledby="nw-t">
+      <div class="ck-dlg-h"><h2 id="nw-t">New world</h2><button type="button" class="ck-icon-btn" data-x aria-label="Close">${real('XIcon', 18)}</button></div>
+      <div class="ck-dlg-b wl-form">
+        <label class="ck-lbl" for="nw-name">Name</label>
+        <div class="ck-field"><input id="nw-name" autocomplete="off" placeholder="Name your world" value="${esc(f.name)}"></div>
+        <label class="ck-lbl" for="nw-desc">Description</label>
+        <div class="ck-w-text"><textarea id="nw-desc" placeholder="A line or two on what this world is">${esc(f.description)}</textarea></div>
+        <span class="ck-lbl">Backdrop</span>
+        <div class="ck-ws-back">
+          <div class="pv${f.backdrop ? '' : ' none'}">${f.backdrop ? `<img src="${esc(f.backdrop)}" alt="">` : ''}<span>${f.backdrop ? esc(f.name || 'Your world') : 'No image'}</span></div>
+          <div class="acts">
+            <button type="button" class="ck-ghost" id="bd-pick">${real('ImageIcon', 15)}${f.backdrop ? 'Change image' : 'Choose image'}</button>
+            ${f.backdrop ? `<button type="button" class="ck-ghost" id="bd-remove">Remove</button>` : ''}
+          </div>
+        </div>
+        <p class="wl-hint">Optional. It sits dimmed behind the world page, so any picture works.</p>
+      </div>
+      <div class="ck-dlg-f">
+        <span class="hint" id="nw-hint" hidden>You have changes here. Use Cancel to drop them.</span>
+        <button type="button" class="ck-ghost" data-cancel>Cancel</button>
+        <button type="button" class="ck-primary" id="nw-create" ${f.name.trim() ? '' : 'disabled'}>Create</button>
+      </div>
+    </div>`;
+  document.body.appendChild(wrap);
+  const focusId = keepFocus && had ? had : 'nw-name';
+  const el = document.getElementById(focusId); el?.focus({ preventScroll: true });
+  if (el && 'value' in el && el.setSelectionRange) el.setSelectionRange(el.value.length, el.value.length);
+}
+function openNew() { closeMenu(); form = { name: '', description: '', backdrop: null }; renderForm(); }
+function closeNew(force) {
+  if (!form) return;
+  if (!force && dirty()) { const h = document.getElementById('nw-hint'); if (h) h.hidden = false; return; }
+  form = null; renderForm(); document.getElementById('new')?.focus();
+}
+function create() {
+  if (!form?.name.trim()) return;
+  const w = { id: 'w' + Date.now(), name: form.name.trim(), description: form.description.trim(), backdrop: form.backdrop, status: 'active', role: 'owner' };
+  worlds.unshift(w); form = null; renderForm(); render();
+  note(`Created ${w.name}`);
+}
+
+/* ── Events ── */
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.closest('#new')) return openNew();
+  if (t.closest('#back')) return note('Back to Characters');
+  if (t.closest('#arch')) { showArchived = !showArchived; return render(); }
+  const mb = t.closest('[data-menu]');
+  if (mb) { e.stopPropagation(); if (openMenu?.btn === mb) return closeMenu(); return rowMenu(mb, worlds.find(w => w.id === mb.dataset.menu)); }
+  const r = t.closest('[data-open]');
+  if (r && !t.closest('.ck-dlg')) return note(`Opens ${worlds.find(w => w.id === r.dataset.open)?.name}`);
+  if (t.closest('[data-x]') || t.closest('[data-scrim]')) return closeNew();
+  if (t.closest('[data-cancel]')) return closeNew(true);
+  if (t.closest('#nw-create')) return create();
+  if (t.closest('#bd-pick')) return document.getElementById('bd-file').click();
+  if (t.closest('#bd-remove')) { form.backdrop = null; return renderForm(); }
+});
+document.addEventListener('input', e => {
+  if (!form) return;
+  if (e.target.id === 'nw-name') { form.name = e.target.value; document.getElementById('nw-create').disabled = !form.name.trim(); }
+  if (e.target.id === 'nw-desc') form.description = e.target.value;
+  document.getElementById('nw-hint').hidden = true;
+});
+document.getElementById('bd-file').addEventListener('change', e => {
+  const f = e.target.files?.[0]; if (!f || !form) return; form.backdrop = URL.createObjectURL(f); e.target.value = ''; renderForm();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if (openMenu) { e.preventDefault(); return closeMenu(true); }
+    if (form) { e.preventDefault(); return closeNew(); }
+  }
+  if (e.key === 'Enter' && e.target.id === 'nw-name') create();
+  if (e.key === 'Enter' && e.target.matches('[data-open]')) e.target.click();
+  if (openMenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault(); const b = [...openMenu.el.querySelectorAll('button')];
+    const i = b.indexOf(document.activeElement); b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus();
+  }
+});
+
+/* ── States from the side-by-side page ── */
+function setState(s) {
+  closeMenu(); form = null; renderForm(); worlds = clone(WORLDS);
+  document.querySelector('.ck-note')?.remove();
+  showArchived = s === 'archived'; render();
+  if (s === 'menu') { const b = document.querySelector('[data-menu]'); rowMenu(b, worlds.find(w => w.id === b.dataset.menu)); }
+  if (s === 'new') openNew();
+}
+addEventListener('message', e => {
+  if (e.data?.theme) applyTheme(e.data.theme);
+  if (e.data?.state) setState(e.data.state);
+});
+applyTheme(qs.get('theme') || 'tavern');
+setState(qs.get('s') || 'list');
+</script>
+</body>
+</html>

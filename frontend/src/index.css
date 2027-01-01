@@ -1509,3 +1509,27 @@ span.ck-ws-ref { color: var(--text-primary); text-decoration: none; }
   .ck-ws-sug .bd { padding-left: .25rem; }
   .ck-ws-month .wk, .ck-ws-row .n.hide-ph { display: none; }
 }
+
+/* ═══ Worlds list (ux-playbook round, step 6) ════════════════════════════════
+   The page reuses the Character List's .ck-bar / .ck-row / .ck-group. A world
+   row has a wider picture, since backdrops are landscape. */
+.ck-row.wl { grid-template-columns: 64px minmax(0,1fr) auto; }
+.wl-pic { width: 64px; height: 40px; border-radius: 10px; background: var(--bg-raised); color: var(--text-accent); overflow: hidden;
+          font-family: var(--font-display); font-size: 1.05rem; display: flex; align-items: center; justify-content: center; }
+.wl-pic img { width: 100%; height: 100%; object-fit: cover; }
+.ck-row.off .wl-pic { opacity: .6; }
+.ck-row.wl .ck-meta > .owner { flex-shrink: 0; }
+.wl-empty { padding: 2.5rem .75rem; color: var(--text-secondary); font-size: 1rem; line-height: 1.5; max-width: 46ch; }
+.wl-empty b { display: block; color: var(--text-primary); font-size: 1.1rem; font-weight: 600; margin-bottom: .25rem; }
+/* New world window */
+.wl-form .ck-lbl { padding-top: .6rem; }
+.wl-form .ck-field { height: 40px; margin: 0 .5rem; }
+.wl-form .ck-w-text { margin: 0 .5rem; }
+.wl-form .ck-w-text textarea { min-height: 84px; }
+.wl-form .ck-ws-back { margin: 0 .5rem; }
+.wl-hint { color: var(--text-dim); font-size: .88rem; padding: .35rem 1rem 0; line-height: 1.45; margin: 0; }
+@media (max-width: 600px) {
+  .ck-row.wl { grid-template-columns: 52px minmax(0,1fr) auto; }
+  .wl-pic { width: 52px; height: 36px; }
+  .wl-form .ck-ws-back .pv { width: 160px; height: 90px; }
+}

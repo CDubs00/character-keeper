@@ -29,6 +29,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Dialog from './Dialog';
+import useUndoNote from './useUndoNote';
 import ActionMenu from './ActionMenu';
 import WorldCalendarEditor from './WorldCalendarEditor';
 import { api } from '../../api';
@@ -89,49 +90,11 @@ function Plain({ text }) {
     : <React.Fragment key={i}>{linkText(p)}</React.Fragment>));
 }
 
-// The bottom note + Undo, for when no parent lends its own (same rules as the
-// world page: the real delete waits 5 seconds, one at a time, flushed on close).
-function useOwnNote() {
-  const [note, setNote] = useState(null);
-  const key = useRef(0);
-  const pending = useRef(null);
-  const showNote = useCallback((text, undo) => { key.current += 1; setNote({ key: key.current, text, undo }); }, []);
-  useEffect(() => {
-    if (!note) return undefined;
-    const t = setTimeout(() => setNote(n => (n && n.key === note.key ? null : n)), note.undo ? 5000 : Math.max(2500, note.text.length * 60));
-    return () => clearTimeout(t);
-  }, [note]);
-  const flush = useCallback(() => {
-    const p = pending.current;
-    if (!p) return;
-    pending.current = null; clearTimeout(p.timer); p.commit();
-  }, []);
-  const withUndo = useCallback((text, { apply, revert, commit, failText = "Couldn't do that. It's back." }) => {
-    flush();
-    apply();
-    const p = { commit: async () => { let ok = false; try { ok = await commit(); } catch { ok = false; } if (!ok) { revert(); showNote(failText); } } };
-    p.timer = setTimeout(() => { if (pending.current === p) { pending.current = null; p.commit(); } }, 5000);
-    pending.current = p;
-    showNote(text, () => { if (pending.current !== p) return; clearTimeout(p.timer); pending.current = null; revert(); });
-  }, [flush, showNote]);
-  useEffect(() => {
-    window.addEventListener('pagehide', flush);
-    return () => { window.removeEventListener('pagehide', flush); flush(); };
-  }, [flush]);
-  const el = note && (
-    <div className="ck-note" role="status" key={note.key}>
-      <span>{note.text}</span>
-      {note.undo && <button type="button" onClick={() => { setNote(null); note.undo(); }}>Undo</button>}
-    </div>
-  );
-  return { showNote, withUndo, el };
-}
-
 export default function WorldSettingsModal({
   worldId, initialSection = 'general', onClose, onSaved, onNavigateEntry, onOpenCampaign,
   showNote: parentShowNote, withUndo: parentWithUndo,
 }) {
-  const own = useOwnNote();
+  const own = useUndoNote();
   const showNote = parentShowNote || own.showNote;
   const withUndo = parentWithUndo || own.withUndo;
 
