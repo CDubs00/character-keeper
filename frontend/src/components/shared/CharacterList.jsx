@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { api, newId, slugify } from '../../api';
 import ActionMenu from './ActionMenu';
 import ShareModal from './ShareModal';
@@ -6,7 +6,8 @@ import { THEMES, applyTheme } from '../../theme';
 import { GearIcon, SwordsIcon, PaletteIcon, SignOutIcon, ShareIcon,
          SkullIcon, BoxIcon, PauseIcon, SunsetIcon, PlayIcon, SearchIcon, DiceIcon, GlobeIcon,
          PencilIcon, PlusIcon, UserIcon, TrashIcon, DownloadIcon, CopyIcon, CheckIcon, XIcon,
-         ChevronRightIcon, ChevronDownIcon } from './Icons';
+         ChevronRightIcon, ChevronDownIcon, FileIcon, LogIcon, UsersIcon, InfoIcon, KeyIcon,
+         RefreshIcon, WarnIcon } from './Icons';
 import VersionTag from './VersionTag';
 import ExportStage from '../ExportStage';   // adjust if your tree differs — same folder as SheetRenderer.jsx
 import { Toast } from './UI';           // wherever UI.jsx actually lives for this file
@@ -749,34 +750,6 @@ function longDate(d) {
   return isNaN(dt) ? '' : dt.toLocaleDateString(undefined, { dateStyle: 'long' });
 }
 
-// ─── Admin Panel ──────────────────────────────────────────────────────────────
-function RoleChip({ label, active, onClick, disabled }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={disabled ? "You can't change your own admin role" : undefined}
-      style={{
-        fontFamily: 'var(--font-mono)',
-        fontSize: '0.58rem',
-        letterSpacing: '0.1em',
-        textTransform: 'uppercase',
-        padding: '0.18rem 0.5rem',
-        borderRadius: '2px',
-        cursor: disabled ? 'default' : 'pointer',
-        border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-        background: active ? 'var(--accent-glow)' : 'transparent',
-        color: active ? 'var(--text-accent)' : 'var(--text-dim)',
-        opacity: disabled ? 0.45 : 1,
-        transition: 'all 0.12s',
-      }}
-    >
-      {label}
-    </button>
-  );
-}
-
 // Reusable swatch row — used for both the personal picker and the admin default.
 function ThemeSwatches({ value, onPick }) {
   return (
@@ -932,196 +905,131 @@ function AppearanceModal({ user, onUser, onClose }) {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// AdminModal — three tabs: Settings, Users, Sheets.
+// AdminModal — one window with four tabs: Settings, Users, Sheets, Logs.
 //
-// Why tabs rather than collapsible sections: the panel does three unrelated
-// jobs (app config, user management, sheet registry) and each grows on its
-// own axis. Tabs scope what's on screen to one job, so adding a new user
-// doesn't push settings off the top and the user list doesn't grow without
-// bound inside one shared scroll.
+// Each tab manages its own state and its own data load. The shell owns the
+// window (title, ×, Esc), the sliding tab pill, and the app settings that the
+// Settings tab edits. Messages ("Created Sam", errors, Undo) go through the
+// same bottom note the character list uses, passed in as `showNote` and
+// `withUndo`, so there is one note on screen, never two.
 //
-// Each tab manages its own state and its own data load. The shell only owns
-// the active-tab selection and the close button.
+// Esc closes from the inside out: an open ⋯ menu first (ActionMenu handles
+// that), then an inline form (the form's own onKeyDown stops the key), and
+// only then the window.
 // ──────────────────────────────────────────────────────────────────────────────
+const ADMIN_TABS = [
+  { id: 'settings', label: 'Settings', Icon: GearIcon  },
+  { id: 'users',    label: 'Users',    Icon: UsersIcon },
+  { id: 'sheets',   label: 'Sheets',   Icon: FileIcon  },
+  { id: 'logs',     label: 'Logs',     Icon: LogIcon   },
+];
+const ROLE_LABELS = { admin: 'Admin', gm: 'GM', player: 'Player' };
+
+// Esc inside an inline form cancels the form, and stops there so the window
+// stays open.
+const escCancels = (cancel) => (e) => {
+  if (e.key === 'Escape') { e.stopPropagation(); cancel(); }
+};
+
 function AdminTabs({ active, onChange }) {
-  const tabs = [
-    { id: 'settings', label: 'Settings' },
-    { id: 'users',    label: 'Users'    },
-    { id: 'sheets',   label: 'Sheets'   },
-    { id: 'logs',     label: 'Logs'     },
-  ];
+  const listRef = useRef(null);
+  const [pill, setPill] = useState(null);   // { x, w }
+
+  // Slide the pill under the selected tab. Measured after paint, again when
+  // the fonts finish loading (widths change), and on resize.
+  useLayoutEffect(() => {
+    const place = () => {
+      const cur = listRef.current?.querySelector('[aria-selected="true"]');
+      if (cur) setPill({ x: cur.offsetLeft, w: cur.offsetWidth });
+    };
+    place();
+    document.fonts?.ready.then(place);
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [active]);
+
   return (
-    <div role="tablist" style={{
-      display: 'flex',
-      gap: '0.25rem',
-      borderBottom: '1px solid var(--border)',
-      marginBottom: '1rem',
-      // Sticks the tab bar to the top of the modal body so it stays visible
-      // when a tab's own content scrolls.
-      position: 'sticky', top: 0,
-      background: 'var(--bg-surface)',
-      zIndex: 1,
-    }}>
-      {tabs.map(t => {
-        const isActive = t.id === active;
-        return (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            onClick={() => onChange(t.id)}
-            style={{
-              padding: '0.55rem 0.9rem',
-              cursor: 'pointer',
-              background: 'transparent',
-              border: 'none',
-              borderBottom: '2px solid ' + (isActive ? 'var(--accent)' : 'transparent'),
-              color: isActive ? 'var(--text-accent)' : 'var(--text-dim)',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '0.7rem',
-              letterSpacing: '0.12em',
-              textTransform: 'uppercase',
-              transition: 'all 0.12s',
-              // Overlap the parent's bottom border so the active underline sits
-              // flush rather than floating a pixel above it.
-              marginBottom: '-1px',
-            }}
-          >
-            {t.label}
-          </button>
-        );
-      })}
+    <div className="ck-tabs" role="tablist" ref={listRef}>
+      {pill && <span className="pill" style={{ width: pill.w, transform: `translateX(${pill.x}px)` }} />}
+      {ADMIN_TABS.map(({ id, label, Icon }) => (
+        <button key={id} type="button" role="tab" aria-selected={id === active} onClick={() => onChange(id)}>
+          <Icon size={15} />{label}
+        </button>
+      ))}
     </div>
   );
 }
 
+function Switch({ on, onClick, label, title }) {
+  return <button type="button" className="ck-switch" role="switch" aria-checked={!!on} aria-label={label} title={title} onClick={onClick} />;
+}
+
+function Info({ tip }) {
+  return <span className="ck-info" title={tip}><InfoIcon size={14} /></span>;
+}
+
 // ── Settings tab ───────────────────────────────────────────────────────────
-function AdminSettingsTab({ settings, setSettings, setError }) {
-  const toggleLinks = async () => {
-    const next = !settings.allowExternalLinks;
-    setSettings(s => ({ ...s, allowExternalLinks: next }));   // optimistic
-    const res = await api.updateSettings({ allowExternalLinks: next });
-    if (res?.error) { setSettings(s => ({ ...s, allowExternalLinks: !next })); setError(res.error); }
-  };
+const ADMIN_SWITCHES = [
+  ['allowExternalLinks',       'Links to other sites',      'When off, links in sheets that lead off this site show as plain text'],
+  ['allowAttachments',         'File attachments',          'Players can keep PDFs, documents, spreadsheets and images with a character'],
+  ['allowUserListForTransfer', 'Hand characters to anyone', 'When off, Assign ownership only lists admins'],
+];
 
-  const toggleAttachments = async () => {
-    const next = !settings.allowAttachments;
-    setSettings(s => ({ ...s, allowAttachments: next }));     // optimistic
-    const res = await api.updateSettings({ allowAttachments: next });
-    if (res?.error) { setSettings(s => ({ ...s, allowAttachments: !next })); setError(res.error); }
-  };
-
-  const toggleUserListForTransfer = async () => {
-    const next = !settings.allowUserListForTransfer;
-    setSettings(s => ({ ...s, allowUserListForTransfer: next }));
-    const res = await api.updateSettings({ allowUserListForTransfer: next });
-    if (res?.error) { setSettings(s => ({ ...s, allowUserListForTransfer: !next })); setError(res.error); }
+function AdminSettingsTab({ settings, setSettings, onError }) {
+  // Optimistic: flip on screen at once, put it back if the server says no.
+  const toggle = async (key) => {
+    const next = !settings[key];
+    setSettings(s => ({ ...s, [key]: next }));
+    const res = await api.updateSettings({ [key]: next });
+    if (res?.error) { setSettings(s => ({ ...s, [key]: !next })); onError(res.error); }
   };
 
   const pickTheme = async (key) => {
-    setSettings(s => ({ ...s, theme: key }));           // default for share pages / new users
+    const prev = settings.theme;
+    setSettings(s => ({ ...s, theme: key }));   // default for share pages / new users
     const res = await api.updateSettings({ theme: key });
-    if (res?.error) setError(res.error);
+    if (res?.error) { setSettings(s => ({ ...s, theme: prev })); onError(res.error); }
   };
 
   return (
-    <div>
-      <div style={{ marginBottom: '0.9rem' }}>
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>Default theme</div>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginBottom: '0.4rem' }}>
-          Used for share pages and users who haven't picked their own.
-        </div>
-        <ThemeSwatches value={settings.theme} onPick={pickTheme} />
+    <>
+      <div className="ck-sec">Default theme <Info tip="Used for share pages and for anyone who hasn't picked their own theme" /></div>
+      <div className="ck-swatches" role="radiogroup" aria-label="Default theme">
+        {Object.entries(THEMES).map(([key, t]) => (
+          <button key={key} type="button" className="ck-sw" role="radio" aria-checked={settings.theme === key} onClick={() => pickTheme(key)}>
+            <span className="pv" style={{ background: t.vars['--bg-deep'] }}>
+              <i style={{ background: t.vars['--accent'] }} />
+              <b><CheckIcon size={12} /></b>
+            </span>
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
-        <div>
-          <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Allow external links in sheets</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '0.1rem' }}>
-            When off, off-site links in sheet content render as plain text.
-          </div>
+      <div className="ck-sec" style={{ paddingTop: '.75rem' }}>Sheets and characters</div>
+      {ADMIN_SWITCHES.map(([key, label, tip]) => (
+        <div className="ck-set" key={key}>
+          <span className="l">{label}<Info tip={tip} /></span>
+          <Switch on={settings[key]} label={label} onClick={() => toggle(key)} />
         </div>
-        <button type="button" onClick={toggleLinks} role="switch" aria-checked={settings.allowExternalLinks}
-          title={settings.allowExternalLinks ? 'External links allowed' : 'External links blocked'}
-          style={{
-            flexShrink: 0, width: '2.6rem', height: '1.4rem', borderRadius: '1rem', cursor: 'pointer',
-            border: '1px solid ' + (settings.allowExternalLinks ? 'var(--accent)' : 'var(--border)'),
-            background: settings.allowExternalLinks ? 'var(--accent-glow)' : 'var(--bg-input)',
-            position: 'relative', transition: 'all 0.15s',
-          }}>
-          <span style={{
-            position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-            left: settings.allowExternalLinks ? 'calc(100% - 1.15rem)' : '0.15rem',
-            width: '1rem', height: '1rem', borderRadius: '50%',
-            background: settings.allowExternalLinks ? 'var(--accent)' : 'var(--text-dim)',
-            transition: 'all 0.15s',
-          }} />
-        </button>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginTop: '0.9rem' }}>
-        <div>
-          <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Allow file attachments</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '0.1rem' }}>
-            Lets players keep PDFs, docs, spreadsheets and images with a character.
-          </div>
-        </div>
-        <button type="button" onClick={toggleAttachments} role="switch" aria-checked={settings.allowAttachments}
-          title={settings.allowAttachments ? 'Attachments allowed' : 'Attachments disabled'}
-          style={{
-            flexShrink: 0, width: '2.6rem', height: '1.4rem', borderRadius: '1rem', cursor: 'pointer',
-            border: '1px solid ' + (settings.allowAttachments ? 'var(--accent)' : 'var(--border)'),
-            background: settings.allowAttachments ? 'var(--accent-glow)' : 'var(--bg-input)',
-            position: 'relative', transition: 'all 0.15s',
-          }}>
-          <span style={{
-            position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-            left: settings.allowAttachments ? 'calc(100% - 1.15rem)' : '0.15rem',
-            width: '1rem', height: '1rem', borderRadius: '50%',
-            background: settings.allowAttachments ? 'var(--accent)' : 'var(--text-dim)',
-            transition: 'all 0.15s',
-          }} />
-        </button>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginTop: '0.9rem' }}>
-        <div>
-          <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Show all users for transfer</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '0.1rem' }}>
-            When off, "Assign Ownership" only shows admins. When on, all users appear in the list.
-          </div>
-        </div>
-        <button type="button" onClick={toggleUserListForTransfer} role="switch" aria-checked={settings.allowUserListForTransfer}
-          title={settings.allowUserListForTransfer ? 'All users shown for transfer' : 'Only admins shown for transfer'}
-          style={{
-            flexShrink: 0, width: '2.6rem', height: '1.4rem', borderRadius: '1rem', cursor: 'pointer',
-            border: '1px solid ' + (settings.allowUserListForTransfer ? 'var(--accent)' : 'var(--border)'),
-            background: settings.allowUserListForTransfer ? 'var(--accent-glow)' : 'var(--bg-input)',
-            position: 'relative', transition: 'all 0.15s',
-          }}>
-          <span style={{
-            position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-            left: settings.allowUserListForTransfer ? 'calc(100% - 1.15rem)' : '0.15rem',
-            width: '1rem', height: '1rem', borderRadius: '50%',
-            background: settings.allowUserListForTransfer ? 'var(--accent)' : 'var(--text-dim)',
-            transition: 'all 0.15s',
-          }} />
-        </button>
-      </div>
-    </div>
+      ))}
+    </>
   );
 }
 
 // ── Users tab ──────────────────────────────────────────────────────────────
-function AdminUsersTab({ currentUser, setError }) {
+function AdminUsersTab({ currentUser, onError, showNote, withUndo }) {
   const [users,    setUsers]    = useState([]);
   const [loading,  setLoading]  = useState(true);
   const [filter,   setFilter]   = useState('');
+  const [adding,   setAdding]   = useState(false);
   const [newName,  setNewName]  = useState('');
   const [newPass,  setNewPass]  = useState('');
   const [newRoles, setNewRoles] = useState({ admin: false, gm: false, player: true });
   const [creating, setCreating] = useState(false);
+  const [pwFor,    setPwFor]    = useState(null);   // username whose password row is open
+  const [pw,       setPw]       = useState('');
+  const nameRef = useRef(null);
 
   useEffect(() => {
     api.getUsers().then(u => {
@@ -1130,12 +1038,12 @@ function AdminUsersTab({ currentUser, setError }) {
     });
   }, []);
 
+  useEffect(() => { if (adding) nameRef.current?.focus(); }, [adding]);
+
   const isSelf = (u) => u.username === currentUser?.username;
 
-  // Filter first (case-insensitive substring), then alphabetize, then pin self
-  // to the top. Self pins even when the filter would otherwise have hidden it
-  // — no: we pin only if self is still in the filtered set. Filtering self out
-  // is a valid user action ("show me everyone except me"), so we respect it.
+  // Filter (case-insensitive substring), alphabetize, then pin yourself to the
+  // top — but only if you're still in the filtered set.
   const orderedUsers = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     const filtered = needle
@@ -1158,200 +1066,188 @@ function AdminUsersTab({ currentUser, setError }) {
     const res = await api.updateUser(u.username, { [role]: next });
     if (res?.error) {
       setUsers(prev => prev.map(x => (x.username === u.username ? { ...x, [role]: !next } : x))); // revert
-      setError(res.error);
+      onError(res.error);
     }
   };
 
-  const resetPassword = async (u) => {
-    const pw = window.prompt(`Set a new password for "${u.username}":`);
+  const openPassword = (u) => { setPw(''); setPwFor(u.username); };
+  const closePassword = () => { setPwFor(null); setPw(''); };
+  const savePassword = async () => {
     if (!pw) return;
-    const res = await api.updateUser(u.username, { password: pw });
-    if (res?.error) setError(res.error);
-    else window.alert(`Password updated for ${u.username}.`);
+    const name = pwFor;
+    const res = await api.updateUser(name, { password: pw });
+    if (res?.error) { onError(res.error); return; }   // keep the row open so they can fix it
+    closePassword();
+    showNote(`Password set for ${name}`);
   };
 
-  const removeUser = async (u) => {
-    if (!window.confirm(`Delete user "${u.username}"? This cannot be undone.`)) return;
-    const res = await api.deleteUser(u.username);
-    if (res?.ok) setUsers(prev => prev.filter(x => x.username !== u.username));
-    else setError(res?.error || 'Could not delete user.');
+  // Deleting a user removes only the account; their characters stay on disk.
+  // Undo for 5 seconds instead of an "are you sure?".
+  const removeUser = (u) => {
+    let idx = -1;
+    withUndo(`Deleted ${u.username}. Their characters stay.`, {
+      apply:  () => setUsers(prev => { idx = prev.indexOf(u); return prev.filter(x => x !== u); }),
+      revert: () => setUsers(prev => (prev.includes(u) ? prev : [...prev.slice(0, Math.max(idx, 0)), u, ...prev.slice(Math.max(idx, 0))])),
+      commit: async () => !!(await api.deleteUser(u.username))?.ok,
+      failText: `Couldn't delete ${u.username}. Try again.`,
+    });
   };
 
+  const cancelAdd = () => {
+    setAdding(false); setNewName(''); setNewPass('');
+    setNewRoles({ admin: false, gm: false, player: true });
+  };
   const createUser = async () => {
     const username = newName.trim();
-    if (!username || !newPass || creating) return;
+    if (!username) { nameRef.current?.focus(); return; }
+    if (!newPass || creating) return;
     setCreating(true);
-    setError('');
     const res = await api.createUser({ username, password: newPass, ...newRoles });
     setCreating(false);
     if (res?.username) {
       setUsers(prev => [...prev, res]);
-      setNewName('');
-      setNewPass('');
-      setNewRoles({ admin: false, gm: false, player: true });
+      cancelAdd();
+      showNote(`Created ${res.username}`);
     } else {
-      setError(res?.error || 'Could not create user.');
+      onError(res?.error || 'Could not create user.');
     }
   };
+  const onFormEnter = (e) => { if (e.key === 'Enter') createUser(); };
 
-  const canCreate = newName.trim() && newPass && !creating;
+  const rolesText = (u) => ['admin', 'gm', 'player'].filter(r => u[r]).map(r => ROLE_LABELS[r]).join(', ') || 'No role';
+  const showFilter = users.length > 6 || filter;
 
   return (
-    <div>
-      {/* Filter row — substring match, case-insensitive. No debounce; even at
-          hundreds of users the cost is trivial. */}
-      <input
-        type="text"
-        value={filter}
-        onChange={e => setFilter(e.target.value)}
-        placeholder={`Filter ${users.length} user${users.length === 1 ? '' : 's'}…`}
-        style={{ ...inputStyle, marginBottom: '0.6rem' }}
-      />
+    <>
+      <div className="ck-bar2">
+        {showFilter ? (
+          <label className="ck-field">
+            <SearchIcon size={15} />
+            <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a user" aria-label="Find a user" />
+          </label>
+        ) : <span style={{ flex: 1 }} />}
+        {!adding && (
+          <button type="button" className="ck-primary" onClick={() => setAdding(true)}>
+            <PlusIcon size={15} />New user
+          </button>
+        )}
+      </div>
 
-      {loading ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>Loading users…</div>
-      ) : orderedUsers.length === 0 ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', fontFamily: 'var(--font-mono)' }}>
-          No matches.
-        </div>
-      ) : (
-        // Bounded inner scroll. The list is the part that grows with N; we cap
-        // it so Create User stays visible at the bottom of the modal. clamp()
-        // keeps it sensible on both phone and desktop heights.
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.5rem',
-          maxHeight: 'clamp(12rem, 45vh, 26rem)',
-          overflowY: 'auto',
-          paddingRight: orderedUsers.length > 4 ? '0.25rem' : 0,
-        }}>
-          {orderedUsers.map(u => (
-            <div
-              key={u.username}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '0.75rem',
-                flexWrap: 'wrap',
-                padding: '0.6rem 0.75rem',
-                background: 'var(--bg-raised)',
-                border: '1px solid ' + (isSelf(u) ? 'var(--accent-glow)' : 'var(--border)'),
-                borderRadius: '2px',
-                flex: '0 0 auto',
-              }}
-            >
-              <div style={{ minWidth: '5rem' }}>
-                <span style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                  {u.username}
-                </span>
-                {isSelf(u) && (
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.58rem', color: 'var(--text-dim)', marginLeft: '0.5rem', letterSpacing: '0.1em' }}>
-                    YOU
-                  </span>
-                )}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginLeft: 'auto' }}>
-                <RoleChip label="Admin"  active={!!u.admin}  disabled={isSelf(u)} onClick={() => toggleRole(u, 'admin')} />
-                <RoleChip label="GM"     active={!!u.gm}     onClick={() => toggleRole(u, 'gm')} />
-                <RoleChip label="Player" active={!!u.player} onClick={() => toggleRole(u, 'player')} />
-                <ActionMenu
-                  items={[
-                    { label: 'Reset Password', onClick: () => resetPassword(u) },
-                    !isSelf(u) && { label: 'Delete', danger: true, onClick: () => removeUser(u) },
-                  ]}
-                />
-              </div>
-            </div>
-          ))}
+      {adding && (
+        <div className="ck-form" onKeyDown={escCancels(cancelAdd)}>
+          <div className="two">
+            <label className="ck-field">
+              <input ref={nameRef} value={newName} onChange={e => setNewName(e.target.value)} onKeyDown={onFormEnter}
+                placeholder="Username" aria-label="Username" autoComplete="off" />
+            </label>
+            <label className="ck-field">
+              <input type="password" value={newPass} onChange={e => setNewPass(e.target.value)} onKeyDown={onFormEnter}
+                placeholder="Password, 10 or more characters" aria-label="Password" autoComplete="new-password" />
+            </label>
+          </div>
+          <div className="ck-checks">
+            {['admin', 'gm', 'player'].map(r => (
+              <button key={r} type="button" className="ck-check" role="checkbox" aria-checked={newRoles[r]}
+                onClick={() => setNewRoles(x => ({ ...x, [r]: !x[r] }))}>
+                <CheckIcon size={14} />{ROLE_LABELS[r]}
+              </button>
+            ))}
+            <span style={{ flex: 1 }} />
+            <button type="button" className="ck-ghost" onClick={cancelAdd}>Cancel</button>
+            <button type="button" className="ck-primary" onClick={createUser} disabled={creating}>
+              {creating ? 'Creating…' : 'Create user'}
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Create user — stays put below the (scrollable) list. */}
-      <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.6rem' }}>
-          Create User
+      {loading ? (
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : (
+        <div className="ck-rows">
+          {orderedUsers.map(u => {
+            const open = pwFor === u.username;
+            return (
+              <div key={u.username} className={'ck-row plain' + (open ? ' open' : '')}>
+                <div className="ck-pic">{u.username[0]?.toUpperCase()}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="ck-name body">{u.username}</div>
+                  <div className="ck-meta">
+                    <span><span className="t">{rolesText(u)}</span></span>
+                    {isSelf(u) && <span className="ck-badge">You</span>}
+                  </div>
+                </div>
+                <div className="ck-right">
+                  <ActionMenu
+                    ariaLabel={`Actions for ${u.username}`}
+                    items={[
+                      { label: 'Admin',  checked: !!u.admin,  onClick: () => toggleRole(u, 'admin'),
+                        disabled: isSelf(u), title: isSelf(u) ? "You can't remove your own admin role" : undefined },
+                      { label: 'GM',     checked: !!u.gm,     onClick: () => toggleRole(u, 'gm') },
+                      { label: 'Player', checked: !!u.player, onClick: () => toggleRole(u, 'player') },
+                      { divider: true },
+                      { label: 'Set password', icon: KeyIcon, onClick: () => openPassword(u) },
+                      !isSelf(u) && { label: 'Delete user', icon: TrashIcon, danger: true, onClick: () => removeUser(u) },
+                    ]}
+                  />
+                </div>
+                {open && (
+                  <div className="ck-inline" onKeyDown={escCancels(closePassword)}>
+                    <label className="ck-field" style={{ flex: '1 1 200px' }}>
+                      <input type="password" value={pw} onChange={e => setPw(e.target.value)} autoFocus
+                        onKeyDown={e => { if (e.key === 'Enter') savePassword(); }}
+                        placeholder={`New password for ${u.username}`} aria-label="New password" autoComplete="new-password" />
+                    </label>
+                    <button type="button" className="ck-ghost" onClick={closePassword}>Cancel</button>
+                    <button type="button" className="ck-primary" onClick={savePassword}>Save password</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {orderedUsers.length === 0 && (
+            <div className="ck-quiet">{filter.trim() ? `No user matches “${filter.trim()}”.` : 'No users yet.'}</div>
+          )}
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
-          <input
-            placeholder="username"
-            value={newName}
-            onChange={e => setNewName(e.target.value)}
-            style={{ ...inputStyle, flex: '1 1 8rem' }}
-          />
-          <input
-            placeholder="password"
-            type="password"
-            value={newPass}
-            onChange={e => setNewPass(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') createUser(); }}
-            style={{ ...inputStyle, flex: '1 1 8rem' }}
-          />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-          <RoleChip label="Admin"  active={newRoles.admin}  onClick={() => setNewRoles(r => ({ ...r, admin: !r.admin }))} />
-          <RoleChip label="GM"     active={newRoles.gm}     onClick={() => setNewRoles(r => ({ ...r, gm: !r.gm }))} />
-          <RoleChip label="Player" active={newRoles.player} onClick={() => setNewRoles(r => ({ ...r, player: !r.player }))} />
-          <button
-            className="btn-primary"
-            onClick={createUser}
-            disabled={!canCreate}
-            style={{ marginLeft: 'auto', opacity: canCreate ? 1 : 0.4 }}
-          >
-            {creating ? 'Creating…' : '+ Create'}
-          </button>
-        </div>
-      </div>
-    </div>
+      )}
+    </>
   );
 }
 
 // ── Sheets tab ─────────────────────────────────────────────────────────────
-// Loads the full registry via ?all=1 so disabled rows show up too. Each row
-// exposes an enable/disable toggle and a delete action (registry-only — the
-// bundle folder on disk is preserved). The Refresh button re-runs the bundle
-// scan so a freshly dropped-in bundle folder shows up without a restart.
-function AdminSheetsTab({ setError }) {
+// Loads the full registry via ?all=1 so switched-off sheets show too. The
+// switch decides whether a sheet is offered for new characters; Delete removes
+// the sheet's folder and its registry row, so it keeps a confirm (inline, on
+// the row) rather than an Undo — the folder can't be put back.
+function AdminSheetsTab({ onError, showNote }) {
   const [sheets,     setSheets]     = useState([]);
   const [loading,    setLoading]    = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshMsg, setRefreshMsg] = useState('');
+  const [confirmId,  setConfirmId]  = useState(null);
 
   const load = async () => {
     const data = await api.getAllSheets();
-    if (data?.error) {
-      setError(data.error);
-      setSheets([]);
-    } else {
-      setSheets(Array.isArray(data) ? data : []);
-    }
+    if (data?.error) { onError(data.error); setSheets([]); }
+    else setSheets(Array.isArray(data) ? data : []);
     setLoading(false);
   };
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
 
-  // Alphabetical by name. No self-pinning concept here — every row is equal.
   const ordered = useMemo(
     () => [...sheets].sort((a, b) => (a.name || '').localeCompare(b.name || '')),
     [sheets]
   );
 
+  // Re-scan the bundles folder so a freshly dropped-in sheet shows up without a restart.
   const refresh = async () => {
     setRefreshing(true);
-    setRefreshMsg('');
     const res = await api.refreshSheets();
     setRefreshing(false);
-    if (res?.error) {
-      setError(res.error);
-      return;
-    }
-    // Re-pull the registry to pick up any new rows the scan added.
+    if (res?.error) { onError(res.error); return; }
     await load();
     const added = res?.added?.length || 0;
-    setRefreshMsg(added ? `Found ${added} new bundle${added === 1 ? '' : 's'}.` : 'No new bundles found.');
-    // Fade the toast after a few seconds so it doesn't sit there forever.
-    setTimeout(() => setRefreshMsg(''), 3500);
+    showNote(added ? `Found ${added} new sheet${added === 1 ? '' : 's'}` : 'No new sheets found');
   };
 
   const toggleEnabled = async (s) => {
@@ -1360,126 +1256,72 @@ function AdminSheetsTab({ setError }) {
     const res = await api.setSheetEnabled(s.sheetId, next);
     if (res?.error) {
       setSheets(prev => prev.map(x => x.sheetId === s.sheetId ? { ...x, enabled: !next } : x)); // revert
-      setError(res.error);
+      onError(res.error);
     }
   };
 
   const remove = async (s) => {
-    // Two distinct cases. If the folder is on disk, this is a true destructive
-    // delete (bundle + registry row gone, characters using it stop rendering).
-    // If the folder was already missing, we're just cleaning up an orphan row.
-    const msg = s.present
-      ? `Delete "${s.name}"?\n\nThis removes the bundle folder AND its registry entry. Any character built on this sheet will fail to render. This cannot be undone.`
-      : `Remove "${s.name}" from the registry?\n\nThe bundle folder is already gone — this just clears the orphan row.`;
-    if (!window.confirm(msg)) return;
     const res = await api.deleteSheet(s.sheetId);
-    if (res?.ok) setSheets(prev => prev.filter(x => x.sheetId !== s.sheetId));
-    else setError(res?.error || 'Could not remove sheet.');
+    setConfirmId(null);
+    if (res?.ok) {
+      setSheets(prev => prev.filter(x => x.sheetId !== s.sheetId));
+      showNote(`Deleted ${s.name}`);
+    } else onError(res?.error || 'Could not delete the sheet.');
   };
 
   return (
-    <div>
-      {/* Refresh action — discovers new bundle folders without a restart. */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.7rem' }}>
-        <button
-          type="button"
-          className="btn-ghost"
-          onClick={refresh}
-          disabled={refreshing}
-          style={{ opacity: refreshing ? 0.6 : 1 }}
-        >
-          {refreshing ? 'Scanning…' : 'Refresh Bundles'}
+    <>
+      <div className="ck-bar2">
+        <span style={{ flex: 1 }} />
+        <button type="button" className="ck-ghost" onClick={refresh} disabled={refreshing}>
+          <RefreshIcon size={15} />{refreshing ? 'Looking…' : 'Look for new sheets'}
         </button>
-        {refreshMsg && (
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--text-dim)' }}>
-            {refreshMsg}
-          </span>
-        )}
       </div>
 
       {loading ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>Loading sheets…</div>
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
       ) : ordered.length === 0 ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>
-          No bundles registered. Drop a bundle folder into <code>/bundles</code> and Refresh.
-        </div>
+        <div className="ck-quiet">No sheets yet. Put a sheet folder in the bundles folder, then look for new sheets.</div>
       ) : (
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.5rem',
-          maxHeight: 'clamp(12rem, 45vh, 26rem)',
-          overflowY: 'auto',
-          paddingRight: ordered.length > 4 ? '0.25rem' : 0,
-        }}>
-          {ordered.map(s => (
-            <div
-              key={s.sheetId}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.75rem',
-                flexWrap: 'wrap',
-                padding: '0.6rem 0.75rem',
-                background: 'var(--bg-raised)',
-                border: '1px solid var(--border)',
-                borderRadius: '2px',
-                flex: '0 0 auto',
-                // Visually dim disabled rows so the state reads at a glance
-                // even when the toggle is off-screen on a narrow modal.
-                opacity: s.enabled ? 1 : 0.55,
-              }}
-            >
-              <div style={{ minWidth: '8rem', flex: '1 1 auto' }}>
-                <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                  {s.name}
-                  {!s.present && (
-                    <span title="Bundle folder not found on disk — only registry row remains"
-                      style={{
-                        fontFamily: 'var(--font-mono)', fontSize: '0.55rem',
-                        color: 'var(--red)', marginLeft: '0.5rem',
-                        letterSpacing: '0.1em', textTransform: 'uppercase',
-                      }}>
-                      MISSING
+        <div className="ck-rows">
+          {ordered.map(s => {
+            const open = confirmId === s.sheetId;
+            return (
+              <div key={s.sheetId} className={'ck-row plain' + (s.enabled ? '' : ' off') + (open ? ' open' : '')}>
+                <div className="ck-pic" style={{ color: 'var(--text-secondary)' }}><FileIcon size={18} /></div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="ck-name body">{s.name}</div>
+                  <div className="ck-meta">
+                    <span><span className="t">Version {s.version || '0.0.0'}</span></span>
+                    <span className="ck-folder">{s.folder}/</span>
+                    {!s.present && <span className="ck-badge" title="The sheet's folder isn't on disk any more"><WarnIcon size={12} />Folder missing</span>}
+                  </div>
+                </div>
+                <div className="ck-right">
+                  <Switch on={s.enabled} label={`Offer ${s.name} for new characters`} onClick={() => toggleEnabled(s)}
+                    title={s.enabled ? 'Offered for new characters' : 'Not offered for new characters. Existing characters still open'} />
+                  <ActionMenu ariaLabel={`Actions for ${s.name}`}
+                    items={[{ label: 'Delete sheet', icon: TrashIcon, danger: true, onClick: () => setConfirmId(s.sheetId) }]} />
+                </div>
+                {open && (
+                  <div className="ck-inline" onKeyDown={escCancels(() => setConfirmId(null))}>
+                    <span style={{ flex: '1 1 240px' }}>
+                      {s.present
+                        ? `Delete ${s.name}? Its folder is removed and characters that use it won't open any more.`
+                        : `Remove ${s.name} from the list? Its folder is already gone.`}
                     </span>
-                  )}
-                </div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '2px' }}>
-                  v{s.version || '0.0.0'} · {s.folder}/
-                </div>
+                    <button type="button" className="ck-ghost" autoFocus onClick={() => setConfirmId(null)}>Cancel</button>
+                    <button type="button" className="ck-danger-fill" onClick={() => remove(s)}>
+                      {s.present ? 'Delete sheet' : 'Remove'}
+                    </button>
+                  </div>
+                )}
               </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: 'auto' }}>
-                {/* Toggle reuses the same switch shape as the settings-tab toggles. */}
-                <button type="button" onClick={() => toggleEnabled(s)} role="switch" aria-checked={!!s.enabled}
-                  title={s.enabled ? 'Enabled — visible in New Character' : 'Disabled — hidden from New Character'}
-                  style={{
-                    flexShrink: 0, width: '2.6rem', height: '1.4rem', borderRadius: '1rem', cursor: 'pointer',
-                    border: '1px solid ' + (s.enabled ? 'var(--accent)' : 'var(--border)'),
-                    background: s.enabled ? 'var(--accent-glow)' : 'var(--bg-input)',
-                    position: 'relative', transition: 'all 0.15s',
-                  }}>
-                  <span style={{
-                    position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-                    left: s.enabled ? 'calc(100% - 1.15rem)' : '0.15rem',
-                    width: '1rem', height: '1rem', borderRadius: '50%',
-                    background: s.enabled ? 'var(--accent)' : 'var(--text-dim)',
-                    transition: 'all 0.15s',
-                  }} />
-                </button>
-                <ActionMenu items={[{ label: 'Delete', danger: true, onClick: () => remove(s) }]} />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
-
-      <div style={{ marginTop: '0.9rem', fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', lineHeight: 1.6 }}>
-        Disable hides a bundle from the New Character picker — existing characters
-        that use it keep working. Delete removes both the bundle folder and the
-        registry row; any character built on a deleted bundle will fail to render.
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -1488,7 +1330,7 @@ function AdminLogsTab() {
   const [logins,        setLogins]        = useState([]);
   const [shareAccesses, setShareAccesses] = useState([]);
   const [loading,       setLoading]       = useState(true);
-  const [subtab,        setSubtab]        = useState('logins');
+  const [which,         setWhich]         = useState('logins');
 
   useEffect(() => {
     api.getLogs().then(data => {
@@ -1500,171 +1342,105 @@ function AdminLogsTab() {
     });
   }, []);
 
-  const fmtDate = (iso) => {
-    if (!iso) return '—';
+  // "Jun 29, 1:32 PM" — in the viewer's own locale.
+  const when = (iso) => {
     const d = new Date(iso);
-    return d.toLocaleDateString() + ' ' + d.toLocaleTimeString();
+    return isNaN(d) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   };
-
-  const fmtMyDate = (iso) => {
-  if (!iso) return "—";
-
-  const d = new Date(iso);
-
-  const yyyy = d.getFullYear();
-  const MM = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-
-  let hh = d.getHours();
-  const tt = hh >= 12 ? "PM" : "AM";
-  hh = hh % 12 || 12;
-
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-
-  return `${yyyy}.${MM}.${dd} ${String(hh).padStart(2, "0")}:${mm}:${ss} ${tt}`;
-};
-
-  const thStyle = {
-    fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)',
-    letterSpacing: '0.1em', textTransform: 'uppercase', padding: '0.4rem 0.6rem',
-    textAlign: 'left', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap',
-    background: 'var(--bg-surface)', position: 'sticky', top: 0,
-  };
-  const tdStyle = {
-    fontFamily: 'var(--font-mono)', fontSize: '0.78rem', color: 'var(--text-primary)',
-    padding: '0.4rem 0.6rem', borderBottom: '1px solid var(--border)',
-  };
-  const tdDimStyle = { ...tdStyle, color: 'var(--text-dim)', fontSize: '0.72rem' };
-
-  const subtabs = [
-    { id: 'logins',        label: `Logins (${logins.length})`               },
-    { id: 'shareAccesses', label: `Share Accesses (${shareAccesses.length})` },
-  ];
 
   return (
-    <div>
-      {/* Sub-tab switcher */}
-      <div style={{ display: 'flex', gap: '0.25rem', borderBottom: '1px solid var(--border)', marginBottom: '0.75rem' }}>
-        {subtabs.map(s => {
-          const active = s.id === subtab;
-          return (
-            <button key={s.id} type="button" onClick={() => setSubtab(s.id)} style={{
-              padding: '0.4rem 0.75rem', cursor: 'pointer', background: 'transparent', border: 'none',
-              borderBottom: '2px solid ' + (active ? 'var(--accent)' : 'transparent'),
-              color: active ? 'var(--text-accent)' : 'var(--text-dim)',
-              fontFamily: 'var(--font-mono)', fontSize: '0.75rem',
-              transition: 'color 0.12s',
-            }}>
-              {s.label}
-            </button>
-          );
-        })}
+    <>
+      <div className="ck-bar2">
+        <span className="ck-seg" role="group" aria-label="Which log">
+          <button type="button" aria-pressed={which === 'logins'} onClick={() => setWhich('logins')}>
+            Sign-ins <span style={{ color: 'var(--text-dim)' }}>{logins.length}</span>
+          </button>
+          <button type="button" aria-pressed={which === 'share'} onClick={() => setWhich('share')}>
+            Share link visits <span style={{ color: 'var(--text-dim)' }}>{shareAccesses.length}</span>
+          </button>
+        </span>
       </div>
 
       {loading ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading…</div>
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : which === 'logins' ? (
+        logins.length === 0 ? <div className="ck-quiet">No sign-ins yet.</div> : (
+          <>
+            <div className="ck-log hd"><span>User</span><span>When</span><span className="ip">Address</span></div>
+            {logins.map((e, i) => (
+              <div className="ck-log" key={i}>
+                <span className="who">{e.username}</span><span className="when">{when(e.at)}</span><span className="ip">{e.ip || ''}</span>
+              </div>
+            ))}
+          </>
+        )
       ) : (
-        <div style={{ border: '1px solid var(--border)', borderRadius: '2px', overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: '11.5rem' }}>
-          {subtab === 'logins' && (
-            logins.length === 0 ? (
-              <div style={{ padding: '1rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>No logins recorded yet.</div>
-            ) : (
-              <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: '15rem' }}>
-                <thead>
-                  <tr>
-                    <th style={thStyle}>Username</th>
-                    <th style={thStyle}>Date / Time</th>
-                    <th style={thStyle}>IP Address</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logins.map((e, i) => (
-                    <tr key={i} style={{ background: i % 2 === 0 ? 'var(--bg-surface)' : 'var(--bg-raised)' }}>
-                      <td style={tdStyle}>{e.username}</td>
-                      <td style={tdDimStyle}>{fmtMyDate(e.at)}</td>
-                      <td style={tdDimStyle}>{e.ip || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )
-          )}
-
-          {subtab === 'shareAccesses' && (
-            shareAccesses.length === 0 ? (
-              <div style={{ padding: '1rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>No share-link accesses recorded yet.</div>
-            ) : (
-              <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: '25rem' }}>
-                <thead>
-                  <tr>
-                    <th style={thStyle}>Shared By</th>
-                    <th style={thStyle}>Character</th>
-                    <th style={thStyle}>Date / Time</th>
-                    <th style={thStyle}>IP Address</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shareAccesses.map((e, i) => (
-                    <tr key={i} style={{ background: i % 2 === 0 ? 'var(--bg-surface)' : 'var(--bg-raised)' }}>
-                      <td style={tdStyle}>{e.sharedBy}</td>
-                      <td style={tdStyle}>{e.character}</td>
-                      <td style={tdDimStyle}>{fmtMyDate(e.at)}</td>
-                      <td style={tdDimStyle}>{e.ip || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )
-          )}
-        </div>
-        </div>
+        shareAccesses.length === 0 ? <div className="ck-quiet">No share link visits yet.</div> : (
+          <>
+            <div className="ck-log four hd"><span>Shared by</span><span>Character</span><span>When</span><span className="ip">Address</span></div>
+            {shareAccesses.map((e, i) => (
+              <div className="ck-log four" key={i}>
+                <span className="who">{e.sharedBy}</span><span className="who">{e.character}</span>
+                <span className="when">{when(e.at)}</span><span className="ip">{e.ip || ''}</span>
+              </div>
+            ))}
+          </>
+        )
       )}
-    </div>
+    </>
   );
 }
 
 // ── Shell ──────────────────────────────────────────────────────────────────
-function AdminModal({ currentUser, onClose }) {
+function AdminModal({ currentUser, onClose, showNote, withUndo }) {
   const [tab,      setTab]      = useState('settings');
-  const [error,    setError]    = useState('');
   const [settings, setSettings] = useState({ theme: 'tavern', allowExternalLinks: false, allowAttachments: false, allowUserListForTransfer: false });
+  const closeRef = useRef(null);
+  const onCloseRef = useRef(onClose);   // the parent passes a new function each render
+  onCloseRef.current = onClose;
 
-  // Settings load lives in the shell because both the Settings tab and any
-  // future tab might want to read app-level config. Tab components receive
-  // settings via props rather than each fetching them independently.
+  // Settings load lives in the shell so the tab can switch away and back
+  // without a reload.
   useEffect(() => {
     api.getSettings().then(s => { if (s && !s.error) setSettings(s); }).catch(() => {});
   }, []);
 
+  // Esc closes the window. Listening on window (not document) means an open
+  // ⋯ menu, which listens on document, gets the key first and marks it used.
+  useEffect(() => {
+    const prev = document.activeElement;
+    closeRef.current?.focus({ preventScroll: true });
+    const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) onCloseRef.current(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (prev && document.contains(prev)) prev.focus?.({ preventScroll: true });
+    };
+  }, []);
+
+  const onError = (msg) => showNote(msg);
+
   return (
-    <Modal
-      title="Admin Panel"
-      subtitle="Settings"
-      onClose={onClose}
-      hideCancel
-      footer={<button className="btn-ghost" onClick={onClose}>Close</button>}
-    >
-      <AdminTabs active={tab} onChange={setTab} />
-
-      {error && (
-        <div style={{ color: 'var(--red)', fontSize: '0.85rem', marginBottom: '0.75rem' }}>{error}</div>
-      )}
-
-      {tab === 'settings' && (
-        <AdminSettingsTab settings={settings} setSettings={setSettings} setError={setError} />
-      )}
-      {tab === 'users' && (
-        <AdminUsersTab currentUser={currentUser} setError={setError} />
-      )}
-      {tab === 'sheets' && (
-        <AdminSheetsTab setError={setError} />
-      )}
-      {tab === 'logs' && (
-        <AdminLogsTab />
-      )}
-    </Modal>
+    <>
+      <div className="ck-scrim" onClick={onClose} />
+      <div className="ck-dlg ck" role="dialog" aria-modal="true" aria-labelledby="admin-title">
+        <div className="ck-dlg-h">
+          <h2 id="admin-title">Admin</h2>
+          <button ref={closeRef} type="button" className="ck-icon-btn" onClick={onClose} aria-label="Close admin" title="Close">
+            <XIcon size={18} />
+          </button>
+        </div>
+        <AdminTabs active={tab} onChange={setTab} />
+        <div className="ck-dlg-b">
+          <div className="ck-fadein" key={tab}>
+            {tab === 'settings' && <AdminSettingsTab settings={settings} setSettings={setSettings} onError={onError} />}
+            {tab === 'users'    && <AdminUsersTab currentUser={currentUser} onError={onError} showNote={showNote} withUndo={withUndo} />}
+            {tab === 'sheets'   && <AdminSheetsTab onError={onError} showNote={showNote} />}
+            {tab === 'logs'     && <AdminLogsTab />}
+          </div>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -2749,7 +2525,7 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
 
       {showNewModal && <NewCharacterModal onConfirm={handleModalConfirm} onCancel={() => setShowNewModal(false)} />}
       {showCampaigns && <CampaignsModal onClose={() => setShowCampaigns(false)} onStatusChange={(id, status) => setCampaigns(prev => prev.map(c => (c.id === id ? { ...c, status } : c)))} />}
-      {showAdmin && <AdminModal currentUser={user} onClose={() => setShowAdmin(false)} />}
+      {showAdmin && <AdminModal currentUser={user} onClose={() => setShowAdmin(false)} showNote={showNote} withUndo={withUndo} />}
       {showAppearance && <AppearanceModal user={user} onUser={onUser} onClose={() => setShowAppearance(false)} />}
       {joiningChar && <AddCampaignModal character={joiningChar} onJoin={handleJoinDone} onCancel={() => setJoiningChar(null)} />}
       {archivingChar && (

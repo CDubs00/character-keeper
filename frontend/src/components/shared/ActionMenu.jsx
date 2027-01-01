@@ -1,17 +1,21 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { DotsIcon } from './Icons';
+import { DotsIcon, CheckIcon } from './Icons';
 
 /**
  * ActionMenu — the one menu style used everywhere (⋯ row menus, the account
  * menu, menus inside modals).
  *
- * items: array of { label, onClick, danger?, icon?, hidden? } or { divider: true }.
+ * items: array of { label, onClick, danger?, icon?, hidden?, checked?, disabled?, title? }
+ *   or { divider: true }.
  *   Falsy entries are skipped, so conditionals can sit inline in the array. If
  *   no clickable items remain the menu renders nothing — that's what makes
  *   per-viewer filtering work: a viewer with no permitted actions gets no menu.
  *   `icon` is an Icons.jsx component; it's drawn at 15px before the label.
  *   `danger` items stay neutral at rest and turn red only on hover/focus.
+ *   `checked` (true/false) makes the item a tick-box row (menuitemcheckbox) —
+ *   used for on/off choices like a user's roles. `disabled` greys an item out
+ *   and `title` explains why on hover.
  *
  * Trigger, one of:
  *   - default: a borderless ⋯ icon button (aria-label from `ariaLabel`);
@@ -40,7 +44,7 @@ export default function ActionMenu({ items, label, trigger, triggerClassName, ar
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); setOpen(false); btnRef.current?.focus(); return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const list = [...(menuRef.current?.querySelectorAll('button') || [])];
+        const list = [...(menuRef.current?.querySelectorAll('button:not([aria-disabled="true"])') || [])];
         if (!list.length) return;
         e.preventDefault();
         const i = list.indexOf(document.activeElement);
@@ -76,7 +80,7 @@ export default function ActionMenu({ items, label, trigger, triggerClassName, ar
       left: Math.max(8, Math.min(r.right - m.width, window.innerWidth - m.width - 8)),
       origin: below ? 'top right' : 'bottom right',
     });
-    menuRef.current.querySelector('button')?.focus({ preventScroll: true });
+    menuRef.current.querySelector('button:not([aria-disabled="true"])')?.focus({ preventScroll: true });
   }, [open]);
 
   const visible = items.filter(it => it && !it.hidden);
@@ -123,9 +127,15 @@ export default function ActionMenu({ items, label, trigger, triggerClassName, ar
             ? { top: pos.top, left: pos.left, transformOrigin: pos.origin }
             : { top: 0, left: 0, visibility: 'hidden' }}>
           {visible.map((it, i) => it.divider ? <hr key={i} /> : (
-            <button key={i} type="button" role="menuitem" className={it.danger ? 'danger' : undefined}
-              onClick={(e) => { e.stopPropagation(); setOpen(false); it.onClick(e); }}>
-              {it.icon && <it.icon size={15} />}
+            <button key={i} type="button"
+              role={it.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={it.checked === undefined ? undefined : !!it.checked}
+              aria-disabled={it.disabled || undefined} title={it.title || undefined}
+              className={it.danger ? 'danger' : undefined}
+              onClick={(e) => { e.stopPropagation(); if (it.disabled) return; setOpen(false); it.onClick(e); }}>
+              {it.checked !== undefined
+                ? <span className="tick">{it.checked && <CheckIcon size={15} />}</span>
+                : it.icon && <it.icon size={15} />}
               {it.label}
             </button>
           ))}

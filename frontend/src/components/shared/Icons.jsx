@@ -742,3 +742,33 @@ export function CheckIcon(props) {
 export function XIcon(props) {
   return <LineIcon {...props}><path d="M210,210L590,590M590,210L210,590" /></LineIcon>;
 }
+
+// info — a hint sits behind this (tooltip)
+export function InfoIcon(props) {
+  return <LineIcon {...props}><circle cx="400" cy="400" r="290" /><path d="M400,370L400,540M400,260L400.5,260" /></LineIcon>;
+}
+
+// key — set password
+export function KeyIcon(props) {
+  return <LineIcon {...props}><circle cx="270" cy="530" r="140" /><path d="M370,430L660,140M560,240L660,340M470,330L540,400" /></LineIcon>;
+}
+
+// refresh — look again
+export function RefreshIcon(props) {
+  return <LineIcon {...props}><path d="M660,360C645,225 530,130 400,130C300,130 215,185 170,265M140,140L140,270L270,270M140,440C155,575 270,670 400,670C500,670 585,615 630,535M660,660L660,530L530,530" /></LineIcon>;
+}
+
+// warning — something needs a look
+export function WarnIcon(props) {
+  return <LineIcon {...props}><path d="M400,110L110,670L690,670Z" /><path d="M400,320L400,470M400,570L400.5,570" /></LineIcon>;
+}
+
+// users — people
+export function UsersIcon(props) {
+  return (
+    <LineIcon {...props}>
+      <circle cx="300" cy="270" r="120" /><path d="M90,670C90,540 185,460 300,460C415,460 510,540 510,670" />
+      <path d="M530,160C595,170 640,225 640,290C640,355 595,405 530,415M590,480C665,505 710,575 710,670" />
+    </LineIcon>
+  );
+}
