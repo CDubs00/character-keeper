@@ -679,3 +679,66 @@ export function DeitiesIcon({ size = 20, ...props }) {
     </svg>
   );
 }
+
+// ── Line icons (ui-refresh) ──────────────────────────────────────────────────
+// Same 800x800 grid and currentColor as the filled set above, but drawn as
+// rounded strokes. A 64-unit round stroke matches the weight of the filled
+// glyphs (PlusIcon's bars are ~76 wide), so the two families sit together.
+function LineIcon({ size = 20, children, ...props }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 800 800"
+      fill="none" stroke="currentColor" strokeWidth="64" strokeLinecap="round" strokeLinejoin="round"
+      aria-hidden="true" {...props}>
+      {children}
+    </svg>
+  );
+}
+
+// chevron right — "this row opens"
+export function ChevronRightIcon(props) {
+  return <LineIcon {...props}><path d="M300,160L540,400L300,640" /></LineIcon>;
+}
+
+// chevron down — disclosure (rotates when open)
+export function ChevronDownIcon(props) {
+  return <LineIcon {...props}><path d="M160,300L400,540L640,300" /></LineIcon>;
+}
+
+// three dots — row / header actions menu
+export function DotsIcon(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="160" cy="400" r="62" /><circle cx="400" cy="400" r="62" /><circle cx="640" cy="400" r="62" />
+    </Icon>
+  );
+}
+
+// trash — delete
+export function TrashIcon(props) {
+  return <LineIcon {...props}><path d="M130,230L670,230M310,230L310,130L490,130L490,230M200,230L230,690L570,690L600,230M340,360L340,560M460,360L460,560" /></LineIcon>;
+}
+
+// download — export
+export function DownloadIcon(props) {
+  return <LineIcon {...props}><path d="M400,120L400,500M240,350L400,510L560,350M150,680L650,680" /></LineIcon>;
+}
+
+// copy — join code
+export function CopyIcon(props) {
+  return (
+    <LineIcon {...props}>
+      <rect x="290" y="290" width="390" height="390" rx="60" />
+      <path d="M510,290L510,180C510,147 483,120 450,120L180,120C147,120 120,147 120,180L120,450C120,483 147,510 180,510L290,510" />
+    </LineIcon>
+  );
+}
+
+// check — copied / done
+export function CheckIcon(props) {
+  return <LineIcon {...props}><path d="M150,420L320,590L650,230" /></LineIcon>;
+}
+
+// x — clear / close
+export function XIcon(props) {
+  return <LineIcon {...props}><path d="M210,210L590,590M590,210L210,590" /></LineIcon>;
+}

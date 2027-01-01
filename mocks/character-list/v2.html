@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Characters v2 (proposal)</title>
+<!-- Real stylesheet for fonts + theme variables; v2's own rules below override
+     the global button/label styling instead of fighting it inline. -->
+<link rel="stylesheet" href="../../frontend/src/index.css">
+<style>
+:root {
+  /* Motion tokens (ux-playbook look.md §8). Defined once, used everywhere. */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --d1: 120ms; --d2: 200ms; --d3: 320ms;
+  --pill: 999px;
+  --plate: color-mix(in srgb, var(--bg-raised) 75%, transparent);
+  --shadow: 0 1px 2px rgba(0,0,0,.25), 0 10px 30px rgba(0,0,0,.35);
+}
+
+/* Reset the app's global button look (uppercase display face, transition: all). */
+:where(.v2, .menu, .note) button { font: inherit; letter-spacing: normal; padding: 0; margin: 0; background: none; border: 0;
+             color: inherit; border-radius: 0; transition: none; cursor: pointer; }
+:where(.v2, .menu, .note) :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+:where(.v2, .menu, .note) svg { display: block; flex: none; }
+
+.v2 { max-width: 760px; margin: 0 auto; padding: 0 1.25rem 4rem; }
+
+/* ── Top bar: clear at rest, hairline + blur only once scrolled ── */
+.bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: .5rem;
+       padding: 1.75rem 0 1rem; margin-bottom: .5rem;
+       transition: border-color var(--d2) var(--ease-out), background-color var(--d2) var(--ease-out); border-bottom: 1px solid transparent; }
+.bar.scrolled { border-bottom-color: var(--border); background: color-mix(in srgb, var(--bg-deep) 80%, transparent);
+                backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.bar h1 { font-size: 1.65rem; line-height: 1.1; color: var(--text-primary); letter-spacing: .03em; margin-right: auto; min-width: 0; }
+
+.icon-btn { width: 36px; height: 36px; border-radius: var(--pill); display: inline-flex; align-items: center; justify-content: center;
+            color: var(--text-secondary); transition: background-color var(--d1) var(--ease-out), color var(--d1) var(--ease-out), transform var(--d1) var(--ease-out); }
+.icon-btn:hover { background: var(--plate); color: var(--text-primary); }
+.icon-btn:active { transform: scale(.97); }
+.icon-btn[aria-expanded="true"] { background: var(--plate); color: var(--text-primary); }
+
+.primary { height: 36px; padding: 0 1rem 0 .8rem; border-radius: var(--pill); display: inline-flex; align-items: center; gap: .4rem;
+           background: var(--accent); color: var(--bg-deep); font-weight: 600; font-size: .95rem;
+           transition: filter var(--d1) var(--ease-out), transform var(--d1) var(--ease-out); }
+.primary:hover { filter: brightness(1.1); }
+.primary:active { transform: scale(.97); }
+
+.avatar-btn { height: 36px; padding: 0 .35rem 0 .2rem; border-radius: var(--pill); display: inline-flex; align-items: center; gap: .15rem; color: var(--text-secondary);
+              transition: background-color var(--d1) var(--ease-out); }
+.avatar-btn:hover, .avatar-btn[aria-expanded="true"] { background: var(--plate); }
+.avatar-btn .me { width: 30px; height: 30px; border-radius: var(--pill); background: var(--bg-raised); color: var(--text-accent);
+                  font-family: var(--font-display); font-size: .9rem; display: inline-flex; align-items: center; justify-content: center; }
+.chev { transition: transform var(--d2) var(--ease-out); }
+[aria-expanded="true"] > .chev { transform: rotate(180deg); }
+
+/* Search grows out of its icon; the title stays put on desktop, gets covered on phone. */
+.search { display: flex; align-items: center; height: 36px; width: 36px; border-radius: var(--pill); overflow: hidden;
+          transition: width var(--d2) var(--ease-out), background-color var(--d2) var(--ease-out); }
+.search.open { width: 260px; background: var(--bg-input); }
+.search input { border: 0; background: none; box-shadow: none; padding: 0 .25rem; height: 36px; font-size: .95rem; opacity: 0;
+                transition: opacity var(--d1) var(--ease-out); }
+.search.open input { opacity: 1; }
+.search input:focus { box-shadow: none; }
+.search .clear { visibility: hidden; }
+.search.open.has-text .clear { visibility: visible; }
+
+/* ── List ── */
+.group { margin-top: 1.75rem; }
+.group:first-of-type { margin-top: .25rem; }
+.group-h { display: flex; align-items: center; gap: .5rem; padding: 0 .75rem .4rem; color: var(--text-secondary); }
+.group-h h2 { font-family: var(--font-body); font-size: 1.05rem; font-weight: 600; letter-spacing: 0; color: var(--text-primary); margin-right: auto; }
+.code { display: inline-flex; align-items: center; gap: .35rem; height: 28px; padding: 0 .7rem; border-radius: var(--pill);
+        font-family: var(--font-mono); font-size: .8rem; letter-spacing: .08em; color: var(--text-secondary); background: var(--plate);
+        transition: color var(--d1) var(--ease-out); }
+.code:hover { color: var(--text-primary); }
+.disclose { display: inline-flex; align-items: center; gap: .4rem; color: var(--text-secondary); font-size: 1.05rem; font-weight: 600; }
+.disclose .n { font-weight: 400; color: var(--text-dim); }
+.disclose .chev { transform: rotate(-90deg); }
+.disclose[aria-expanded="true"] .chev { transform: rotate(0deg); }
+
+.rows { display: flex; flex-direction: column; gap: 2px; }
+.row { display: grid; grid-template-columns: 40px minmax(0,1fr) auto; align-items: center; gap: .85rem;
+       padding: .55rem .5rem .55rem .75rem; border-radius: 12px; cursor: pointer;
+       transition: background-color var(--d1) var(--ease-out), transform var(--d1) var(--ease-out), opacity var(--d2) var(--ease-out); }
+.row:hover { background: var(--plate); }
+.row:active { transform: scale(.99); }
+.row.leaving { opacity: 0; }
+.pic { width: 40px; height: 40px; border-radius: 10px; background: var(--bg-raised); color: var(--text-accent);
+       font-family: var(--font-display); font-size: 1.05rem; display: flex; align-items: center; justify-content: center; }
+.name { font-family: var(--font-display); font-size: 1.02rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name input { font-family: var(--font-display); font-size: 1rem; height: 28px; padding: 0 .4rem; }
+.meta { display: flex; align-items: center; gap: .9rem; font-size: .9rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; min-width: 0; }
+.meta > span { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; flex: 0 1 auto; }
+.meta > span:first-child { flex-shrink: 0; max-width: 100%; }
+.meta > span:first-child:not(:only-child) { max-width: 60%; }
+.meta .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.meta .owner { color: var(--text-dim); }
+.badge { height: 20px; padding: 0 .5rem; border-radius: var(--pill); background: var(--plate); color: var(--text-secondary); font-size: .8rem; }
+.right { display: flex; align-items: center; gap: .35rem; color: var(--text-dim); }
+.date { font-size: .88rem; margin-right: .25rem; white-space: nowrap; }
+.right .icon-btn { width: 32px; height: 32px; color: var(--text-dim); }
+.right .icon-btn:hover, .right .icon-btn[aria-expanded="true"] { color: var(--text-primary); background: var(--bg-raised); }
+
+/* ── Menus: one style for every menu (motion.md §11.4) ── */
+.menu { position: fixed; z-index: 60; width: max-content; max-width: 300px; min-width: 190px; padding: 4px; border-radius: 12px;
+        background: var(--bg-surface); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 1px;
+        animation: menu-in var(--d2) var(--ease-out); }
+@keyframes menu-in { from { opacity: 0; transform: translateY(4px) scale(.97); } }
+.menu button { display: flex; align-items: center; gap: .6rem; min-height: 34px; padding: 0 .7rem; border-radius: 8px;
+               font-size: .95rem; color: var(--text-primary); text-align: left; }
+.menu button svg { color: var(--text-secondary); }
+.menu button:hover, .menu button:focus-visible { background: var(--bg-raised); outline: none; }
+.menu button.danger:hover, .menu button.danger:focus-visible { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.menu button.danger:hover svg, .menu button.danger:focus-visible svg { color: var(--danger); }
+.menu hr { border: 0; height: 1px; background: var(--border); margin: 4px 6px; }
+.menu .foot { padding: .35rem .7rem .3rem; font-size: .8rem; color: var(--text-dim); }
+
+/* ── Toast ── */
+.note { position: fixed; left: 50%; bottom: 1.5rem; z-index: 70; transform: translateX(-50%); display: flex; align-items: center; gap: 1rem;
+         padding: .55rem .6rem .55rem 1.1rem; border-radius: var(--pill); background: var(--bg-raised); box-shadow: var(--shadow);
+         color: var(--text-primary); font-size: .95rem; white-space: nowrap; animation: note-in var(--d2) var(--ease-out); }
+.note.out { opacity: 0; transition: opacity 150ms var(--ease-out); }
+@keyframes note-in { from { opacity: 0; transform: translate(-50%, 6px); } }
+.note button { height: 30px; padding: 0 .85rem; border-radius: var(--pill); background: var(--plate); font-weight: 600; color: var(--text-accent); }
+
+.empty { padding: 2rem .75rem; color: var(--text-secondary); }
+
+/* ── Phone ── */
+@media (max-width: 600px) {
+  .v2 { padding: 0 .75rem 4rem; }
+  .bar { padding-top: 1rem; }
+  .bar h1 { font-size: 1.4rem; }
+  .search.open { position: absolute; left: 0; right: 0; width: auto; z-index: 2; }
+  .primary .label-long { display: none; }
+  .date { display: none; }
+  .row { padding-left: .5rem; padding-right: .25rem; gap: .7rem; }
+  .group-h { padding: 0 .5rem .4rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2 *, .menu, .note { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="v2">
+  <header class="bar" id="bar">
+    <h1>Characters</h1>
+    <div class="search" id="search">
+      <button class="icon-btn" id="searchBtn" aria-label="Search" title="Search"></button>
+      <input id="q" type="text" placeholder="Search characters and notes" autocomplete="off" tabindex="-1">
+      <button class="icon-btn clear" id="clear" aria-label="Clear search"></button>
+    </div>
+    <button class="primary" id="newBtn"><span data-i="plus"></span><span>New<span class="label-long"> character</span></span></button>
+    <button class="avatar-btn" id="meBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu">
+      <span class="me" id="meInitial"></span><span class="chev" data-i="chevDown"></span>
+    </button>
+  </header>
+  <main id="list"></main>
+</div>
+
+<script type="module">
+import { applyTheme } from '../../frontend/src/theme.js';
+import { CHARACTERS, CAMPAIGNS, ME, VERSION, groups } from './data.js';
+
+// ── Icons: one stroke set, 1.75 stroke. The real build would use Icons.jsx. ──
+const P = {
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  chevDown: '<path d="m6 9 6 6 6-6"/>',
+  chevRight: '<path d="m9 6 6 6-6 6"/>',
+  dots: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  swords: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6M16 16l4 4M19 21l2-2"/><path d="M9.5 6.5 14 2h3v3l-4.5 4.5"/><path d="M5 14l-2 2 4 4 2-2"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8M10 12h4"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  userArrow: '<circle cx="9" cy="8" r="4"/><path d="M3 20c0-3.3 2.7-6 6-6 1.4 0 2.6.4 3.6 1.2M16 17h6M19 14l3 3-3 3"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/>',
+  skull: '<path d="M12 3a8 8 0 0 0-5 14.2V20h10v-2.8A8 8 0 0 0 12 3z"/><circle cx="9" cy="11" r="1.5"/><circle cx="15" cy="11" r="1.5"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/>',
+  palette: '<path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-1.2-1-1.6-1-2.6 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7" r="1"/>',
+  signOut: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11"/>',
+};
+const icon = (n, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+document.querySelectorAll('[data-i]').forEach(el => { el.outerHTML = el.classList.contains('chev') ? `<span class="chev">${icon(el.dataset.i, 14)}</span>` : icon(el.dataset.i); });
+document.getElementById('searchBtn').innerHTML = icon('search', 17);
+document.getElementById('clear').innerHTML = icon('x', 15);
+document.getElementById('meInitial').textContent = ME.username[0].toUpperCase();
+
+// ── State ──
+let chars = CHARACTERS.map(c => ({ ...c }));
+let query = '';
+let inactiveOpen = false;
+let renaming = null;
+
+// Short, calm dates: "Jun 21"; the full date is in the tooltip.
+const short = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const long  = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { dateStyle: 'long' });
+
+const rowHTML = (c, inGroup) => `
+  <div class="row" role="link" tabindex="0" data-id="${c.id}" aria-label="Open ${esc(c.name)}">
+    <div class="pic" aria-hidden="true">${esc((c.name || '?').trim()[0].toUpperCase())}</div>
+    <div style="min-width:0">
+      <div class="name">${renaming === c.id
+        ? `<input id="renameInput" value="${esc(c.name)}" aria-label="Character name">`
+        : esc(c.name)}</div>
+      <div class="meta">
+        <span><span class="t">${esc(c.sheetName)}</span></span>
+        ${c.owner !== ME.username ? `<span class="owner" title="Owner">${icon('user', 13)}<span class="t">${esc(c.owner)}</span></span>` : ''}
+        ${c.status === 'deceased' ? `<span class="badge">${icon('skull', 12)}Deceased</span>` : ''}
+      </div>
+    </div>
+    <div class="right">
+      ${c.hasActiveShare ? `<span title="Shared by link" aria-label="Shared by link" style="display:inline-flex;margin-right:.35rem">${icon('link', 15)}</span>` : ''}
+      <span class="date" title="Updated ${long(c.updatedAt)}">${short(c.updatedAt)}</span>
+      <button class="icon-btn" data-menu="${c.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(c.name)}" title="Actions">${icon('dots', 18)}</button>
+      <span aria-hidden="true">${icon('chevRight', 16)}</span>
+    </div>
+  </div>`;
+
+function render() {
+  const list = document.getElementById('list');
+  const q = query.trim().toLowerCase();
+  if (q) {
+    const hits = chars.filter(c => (c.name + ' ' + c.sheetName).toLowerCase().includes(q));
+    list.innerHTML = hits.length
+      ? `<section class="group"><div class="rows">${hits.map(c => rowHTML(c)).join('')}</div></section>`
+      : `<div class="empty">No character or note matches “${esc(query.trim())}”.</div>`;
+    return;
+  }
+  const g = groupsFrom(chars);
+  list.innerHTML = `
+    ${g.mine.length ? `<section class="group"><div class="rows">${g.mine.map(c => rowHTML(c)).join('')}</div></section>` : ''}
+    ${g.campaigns.map(cp => `
+      <section class="group">
+        <div class="group-h">
+          ${icon('swords', 16)}<h2>${esc(cp.name)}</h2>
+          <button class="code" data-code="${cp.joinCode}" title="Join code — copy for players" aria-label="Copy join code ${cp.joinCode}">${cp.joinCode}${icon('copy', 13)}</button>
+        </div>
+        <div class="rows">${cp.characters.length ? cp.characters.map(c => rowHTML(c, true)).join('') : '<div class="empty" style="padding:.5rem .75rem">Share the join code to add characters.</div>'}</div>
+      </section>`).join('')}
+    ${g.inactive.length ? `
+      <section class="group">
+        <div class="group-h"><button class="disclose" id="inactiveBtn" aria-expanded="${inactiveOpen}"><span class="chev">${icon('chevDown', 15)}</span>Inactive <span class="n">${g.inactive.length}</span></button></div>
+        ${inactiveOpen ? `<div class="rows">${g.inactive.map(c => rowHTML(c)).join('')}</div>` : ''}
+      </section>` : ''}`;
+  const ri = document.getElementById('renameInput');
+  if (ri) { ri.focus(); ri.select(); }
+}
+
+// Same grouping as data.js groups(), but over the live (editable) list.
+function groupsFrom(all) {
+  const camp = CAMPAIGNS.map(c => ({ ...c, characters: all.filter(x => x.campaignId === c.id) }));
+  const shown = new Set(camp.map(c => c.id));
+  const loose = all.filter(c => !c.campaignId || !shown.has(c.campaignId));
+  const act = s => !s || s === 'active';
+  return { mine: loose.filter(c => act(c.status)), campaigns: camp, inactive: loose.filter(c => !act(c.status)) };
+}
+
+// ── Menus: one global open/close handler for every menu ──
+let openMenu = null;
+function closeMenu(returnFocus) {
+  if (!openMenu) return;
+  openMenu.el.remove();
+  openMenu.btn.setAttribute('aria-expanded', 'false');
+  if (returnFocus) openMenu.btn.focus();
+  openMenu = null;
+}
+function showMenu(btn, items, foot) {
+  closeMenu();
+  const el = document.createElement('div');
+  el.className = 'menu';
+  el.setAttribute('role', 'menu');
+  el.innerHTML = items.map(it => it === '-' ? '<hr>' :
+    `<button role="menuitem" class="${it.danger ? 'danger' : ''}" data-k="${it.k}">${icon(it.i, 15)}${it.label}</button>`).join('')
+    + (foot ? `<div class="foot">${foot}</div>` : '');
+  document.body.appendChild(el);
+  // Open from the button's corner; flip up if there's no room below; keep on screen.
+  const r = btn.getBoundingClientRect(), m = el.getBoundingClientRect();
+  const below = r.bottom + 6 + m.height < innerHeight;
+  el.style.top = (below ? r.bottom + 6 : r.top - 6 - m.height) + 'px';
+  el.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
+  el.style.transformOrigin = below ? 'top right' : 'bottom right';
+  btn.setAttribute('aria-expanded', 'true');
+  openMenu = { el, btn, items };
+  el.querySelector('button')?.focus({ preventScroll: true });
+  return el;
+}
+document.addEventListener('pointerdown', e => {
+  if (openMenu && !openMenu.el.contains(e.target) && !openMenu.btn.contains(e.target)) closeMenu();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && openMenu) { e.preventDefault(); closeMenu(true); }
+  if (openMenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault();
+    const b = [...openMenu.el.querySelectorAll('button')];
+    const i = b.indexOf(document.activeElement);
+    b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus();
+  }
+});
+
+function charMenu(btn, c) {
+  const items = [
+    { k: 'rename', i: 'pencil', label: 'Rename' },
+    { k: 'share', i: 'link', label: 'Share' },
+    c.campaignId ? { k: 'leave', i: 'swords', label: 'Remove from campaign' } : { k: 'join', i: 'swords', label: 'Add to campaign' },
+    { k: 'archive', i: 'archive', label: c.status && c.status !== 'active' ? 'Change status' : 'Archive' },
+    { k: 'export', i: 'download', label: 'Export' },
+    { k: 'assign', i: 'userArrow', label: 'Assign ownership' },
+    '-',
+    { k: 'delete', i: 'trash', label: 'Delete', danger: true },
+  ];
+  const el = showMenu(btn, items);
+  el.addEventListener('click', e => {
+    const k = e.target.closest('[data-k]')?.dataset.k;
+    if (!k) return;
+    closeMenu();
+    if (k === 'rename') { renaming = c.id; render(); }
+    else if (k === 'delete') removeWithUndo(c);
+    else if (k === 'leave') { const prev = c.campaignId; c.campaignId = null; render(); toast(`Removed ${c.name} from ${c.campaignName}`, () => { c.campaignId = prev; render(); }); }
+    else toast(`${items.find(x => x.k === k).label} opens its usual dialog`);
+  });
+}
+
+// ── Undo instead of a confirm dialog (motion.md §11.10) ──
+function removeWithUndo(c) {
+  const row = document.querySelector(`.row[data-id="${c.id}"]`);
+  const idx = chars.indexOf(c);
+  const go = () => { chars = chars.filter(x => x !== c); render(); };
+  if (row && !reduced) { row.classList.add('leaving'); setTimeout(go, 150); } else go();
+  toast(`Deleted ${c.name}`, () => { chars.splice(idx, 0, c); render(); });
+}
+
+let toastTimer;
+function toast(text, undo) {
+  document.querySelector('.note')?.remove();
+  clearTimeout(toastTimer);
+  const t = document.createElement('div');
+  t.className = 'note';
+  t.setAttribute('role', 'status');
+  t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  document.body.appendChild(t);
+  const hide = () => { t.classList.add('out'); setTimeout(() => t.remove(), 150); };
+  if (undo) t.querySelector('button').onclick = () => { undo(); hide(); };
+  toastTimer = setTimeout(hide, undo ? 5000 : Math.max(2000, text.length / 17 * 1000));
+}
+
+// ── Row + header interactions ──
+document.addEventListener('click', e => {
+  const code = e.target.closest('[data-code]');
+  if (code) {
+    navigator.clipboard?.writeText(code.dataset.code).catch(() => {});
+    code.innerHTML = code.dataset.code + icon('check', 13);
+    setTimeout(() => { code.innerHTML = code.dataset.code + icon('copy', 13); }, 1500);
+    return;
+  }
+  const mb = e.target.closest('[data-menu]');
+  if (mb) {
+    e.stopPropagation();
+    if (openMenu?.btn === mb) return closeMenu();
+    return charMenu(mb, chars.find(c => c.id === mb.dataset.menu));
+  }
+  if (e.target.closest('#inactiveBtn')) { inactiveOpen = !inactiveOpen; return render(); }
+  if (e.target.closest('#renameInput')) return;
+  const row = e.target.closest('.row');
+  if (row) toast(`Opens ${chars.find(c => c.id === row.dataset.id).name}`);
+});
+document.addEventListener('keydown', e => {
+  const ri = e.target.id === 'renameInput' ? e.target : null;
+  if (ri && (e.key === 'Enter' || e.key === 'Escape')) {
+    const c = chars.find(x => x.id === renaming);
+    if (e.key === 'Enter' && ri.value.trim()) c.name = ri.value.trim();
+    renaming = null; render();
+    document.querySelector(`.row[data-id="${c.id}"]`)?.focus();
+    return;
+  }
+  if (e.key === 'Enter' && e.target.classList?.contains('row')) e.target.click();
+});
+document.addEventListener('focusout', e => {
+  if (e.target.id === 'renameInput') setTimeout(() => { if (renaming) { renaming = null; render(); } }, 0);
+});
+
+// Search grows out of its icon; Esc clears and collapses.
+const search = document.getElementById('search'), q = document.getElementById('q');
+const openSearch = () => { search.classList.add('open'); q.tabIndex = 0; q.focus(); };
+const closeSearch = () => { if (q.value) return; search.classList.remove('open'); q.tabIndex = -1; };
+document.getElementById('searchBtn').onclick = () => search.classList.contains('open') ? q.focus() : openSearch();
+q.oninput = () => { query = q.value; search.classList.toggle('has-text', !!q.value); render(); };
+q.onblur = closeSearch;
+q.onkeydown = e => { if (e.key === 'Escape') { q.value = ''; q.oninput(); q.blur(); } };
+document.getElementById('clear').onclick = () => { q.value = ''; q.oninput(); q.focus(); };
+
+document.getElementById('newBtn').onclick = () => toast('Opens the system picker');
+const meBtn = document.getElementById('meBtn');
+meBtn.onclick = () => {
+  if (openMenu?.btn === meBtn) return closeMenu();
+  const items = [
+    ME.admin && { k: 'admin', i: 'gear', label: 'Admin' },
+    ME.gm && { k: 'camp', i: 'swords', label: 'Campaigns' },
+    ME.gm && { k: 'worlds', i: 'globe', label: 'Worlds' },
+    { k: 'look', i: 'palette', label: 'Appearance' },
+    '-',
+    { k: 'out', i: 'signOut', label: 'Sign out' },
+  ].filter(Boolean);
+  const el = showMenu(meBtn, items, `Signed in as ${esc(ME.username)}<br>Keep ${VERSION}`);
+  el.addEventListener('click', e => { const k = e.target.closest('[data-k]'); if (k) { closeMenu(); toast(`${k.textContent} opens here`); } });
+};
+
+// Hairline + blur only after scrolling.
+const bar = document.getElementById('bar');
+addEventListener('scroll', () => { bar.classList.toggle('scrolled', scrollY > 4); closeMenu(); }, { passive: true });
+
+window.addEventListener('message', e => { if (e.data?.theme) applyTheme(e.data.theme); });
+applyTheme(new URLSearchParams(location.search).get('theme') || 'tavern');
+render();
+</script>
+</body>
+</html>

@@ -4,7 +4,9 @@ import ActionMenu from './ActionMenu';
 import ShareModal from './ShareModal';
 import { THEMES, applyTheme } from '../../theme';
 import { GearIcon, SwordsIcon, PaletteIcon, SignOutIcon, ShareIcon,
-         SkullIcon, BoxIcon, PauseIcon, SunsetIcon, PlayIcon, SearchIcon, DiceIcon, GlobeIcon } from './Icons';
+         SkullIcon, BoxIcon, PauseIcon, SunsetIcon, PlayIcon, SearchIcon, DiceIcon, GlobeIcon,
+         PencilIcon, PlusIcon, UserIcon, TrashIcon, DownloadIcon, CopyIcon, CheckIcon, XIcon,
+         ChevronRightIcon, ChevronDownIcon } from './Icons';
 import VersionTag from './VersionTag';
 import ExportStage from '../ExportStage';   // adjust if your tree differs — same folder as SheetRenderer.jsx
 import { Toast } from './UI';           // wherever UI.jsx actually lives for this file
@@ -596,13 +598,6 @@ const STATUS = {
 const isActive = (s) => !s || s === 'active';
 const statusMeta = (s) => STATUS[s] || STATUS.active;
 
-// Icon + label helper for menu items
-const iconLabel = (Icon, text) => (
-  <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-    <Icon size={18} /> {text}
-  </span>
-);
-
 // ─── New Character Modal ──────────────────────────────────────────────────────
 function NewCharacterModal({ onConfirm, onCancel }) {
   const [sheets,   setSheets]   = useState([]);
@@ -711,53 +706,47 @@ function NewCharacterModal({ onConfirm, onCancel }) {
 }
 
 // ─── Rename Modal ─────────────────────────────────────────────────────────────
-function RenameModal({ character, onConfirm, onCancel }) {
-  const [name,     setName]     = useState(character.name || '');
-  const [working,  setWorking]  = useState(false);
-  const [error,    setError]    = useState('');
-
-  const handleConfirm = async () => {
-    const trimmed = name.trim();
-    if (!trimmed || trimmed === character.name) { onCancel(); return; }
-    setWorking(true);
-    setError('');
-    const res = await fetch(`/api/characters/${character.id}/rename`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: trimmed }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      onConfirm(character.id, data.id, data.name);
-    } else {
-      setError('Rename failed. Please try again.');
-      setWorking(false);
-    }
+// Inline rename field, shown in place of the name in a row. Enter or clicking
+// away saves; Esc cancels. Uncontrolled on purpose: typing doesn't re-render
+// the list.
+function RenameInput({ initial, onDone, onCancel }) {
+  const ref  = useRef(null);
+  const done = useRef(false);   // Enter, then blur from the unmount, must not save twice
+  useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  const finish = (save) => {
+    if (done.current) return;
+    done.current = true;
+    save ? onDone(ref.current.value) : onCancel();
   };
-
   return (
-    <Modal title="Rename Character" subtitle={`Currently: ${character.name || 'Unnamed'}`} onClose={onCancel} footer={
-      <button
-        className="btn-primary"
-        onClick={handleConfirm}
-        disabled={working || !name.trim() || name.trim() === character.name}
-        style={{ opacity: (name.trim() && name.trim() !== character.name) ? 1 : 0.4 }}
-      >
-        {working ? 'Renaming…' : 'Rename'}
-      </button>
-    }>
-      <input
-        type="text"
-        value={name}
-        onChange={e => setName(e.target.value)}
-        onKeyDown={e => e.key === 'Enter' && handleConfirm()}
-        style={inputStyle}
-        autoFocus
-      />
-      {error && <div style={{ color: 'var(--red)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', marginTop: '0.5rem' }}>{error}</div>}
-    </Modal>
+    <input
+      ref={ref}
+      defaultValue={initial}
+      aria-label="Character name"
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === 'Enter')  finish(true);
+        if (e.key === 'Escape') finish(false);
+      }}
+      onBlur={() => finish(true)}
+    />
   );
+}
+
+// Calm dates for rows: "Jun 21" this year, "Jun 21, 2025" otherwise. The full
+// date lives in the tooltip.
+function shortDate(d) {
+  const dt = new Date(d);
+  if (isNaN(dt)) return '';
+  const opts = dt.getFullYear() === new Date().getFullYear()
+    ? { month: 'short', day: 'numeric' }
+    : { month: 'short', day: 'numeric', year: 'numeric' };
+  return dt.toLocaleDateString(undefined, opts);
+}
+function longDate(d) {
+  const dt = new Date(d);
+  return isNaN(dt) ? '' : dt.toLocaleDateString(undefined, { dateStyle: 'long' });
 }
 
 // ─── Admin Panel ──────────────────────────────────────────────────────────────
@@ -2109,7 +2098,10 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
   const [showCampaigns, setShowCampaigns] = useState(false);
   const [showAdmin,     setShowAdmin]     = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
-  const [renamingChar,  setRenamingChar]  = useState(null); // character object being renamed
+  const [renamingId,    setRenamingId]    = useState(null); // row showing the inline rename field
+  const [copiedCode,    setCopiedCode]    = useState(null); // join code just copied (shows a tick)
+  const [scrolled,      setScrolled]      = useState(false);
+  const [note,          setNote]          = useState(null); // { key, text, undo? } — the bottom pill
   const [creating,      setCreating]      = useState(false);
   const [showArchived,  setShowArchived]  = useState(
     () => sessionStorage.getItem('ck-showArchived') === 'true'
@@ -2244,11 +2236,21 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
     onNew(id);
   };
 
-  const handleRenameConfirm = (oldId, newId, newName) => {
-    setChars(prev => prev.map(c =>
-      c.id === oldId ? { ...c, id: newId, name: newName } : c
-    ));
-    setRenamingChar(null);
+  // Inline rename: show the new name at once, then swap in the server's new id
+  // (rename changes it). On failure, put the old name back and say so.
+  const commitRename = async (c, value) => {
+    setRenamingId(null);
+    const name = value.trim();
+    if (!name || name === c.name) return;
+    const oldName = c.name;
+    setChars(prev => prev.map(x => (x.id === c.id ? { ...x, name } : x)));
+    const res = await api.renameCharacter(c.id, name).catch(() => null);
+    if (res && !res.error && res.id) {
+      setChars(prev => prev.map(x => (x.id === c.id ? { ...x, id: res.id, name: res.name } : x)));
+    } else {
+      setChars(prev => prev.map(x => (x.id === c.id ? { ...x, name: oldName } : x)));
+      showNote(`Couldn't rename ${oldName || 'the character'}. Try again.`);
+    }
   };
 
   const [exporting, setExporting] = useState(null); // { char, name }
@@ -2297,11 +2299,18 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
   //   setImgExport({ char: full, name: c.name || 'character', mode });
   // };
 
-  const handleDelete = async (e, id) => {
-    e.stopPropagation();
-    if (!window.confirm('Delete this character?')) return;
-    await api.deleteCharacter(id);
-    setChars(prev => prev.filter(c => c.id !== id));
+  // Delete with Undo instead of a confirm box: the row goes at once, the note
+  // offers Undo for 5 s, and only then is the DELETE sent.
+  const handleDelete = (c) => {
+    withUndo(`Deleted ${c.name || 'character'}`, {
+      apply:  () => setChars(prev => prev.filter(x => x.id !== c.id)),
+      revert: () => setChars(prev => (prev.some(x => x.id === c.id) ? prev : [...prev, c])),
+      commit: async () => {
+        const res = await api.deleteCharacter(c.id);
+        return !(res && res.error);
+      },
+      failText: `Couldn't delete ${c.name || 'the character'}. It's back in the list.`,
+    });
   };
 
   const handleTransferDone = (id) => {
@@ -2339,27 +2348,92 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
   setChars(prev => prev.map(c => (c.id === id ? { ...c, status } : c)));
   }
 
-  const handleLeaveCampaign = async (c) => {
-    if (!window.confirm(`Remove "${c.name || 'this character'}" from ${c.campaignName || 'its campaign'}?`)) return;
-    mutatingRef.current = true;
-    try {
-      const res = await api.leaveCampaign(c.id);
-      if (res && 'campaignId' in res) {
-        // Read owner from the live prev state, not the stale `c` closure — the
-        // character's owner may have changed (e.g. a transfer) between when this
-        // CharCard was last rendered and when the API response arrived.
-        setChars(prev => {
-          const cur = prev.find(x => x.id === c.id);
-          if (!cur) return prev;
-          return cur.owner === user?.username
-            ? prev.map(x => x.id === c.id ? { ...x, campaignId: null, campaignName: null } : x)
-            : prev.filter(x => x.id !== c.id);
-        });
-      }
-    } finally {
-      mutatingRef.current = false;
-    }
+  // Same Undo pattern. A GM ejecting someone else's character drops it from
+  // their list; an owner's own character just loses its campaign tag.
+  const handleLeaveCampaign = (c) => {
+    const mine = c.owner === user?.username;
+    withUndo(`Removed ${c.name || 'character'} from ${c.campaignName || 'the campaign'}`, {
+      apply: () => setChars(prev => (mine
+        ? prev.map(x => (x.id === c.id ? { ...x, campaignId: null, campaignName: null } : x))
+        : prev.filter(x => x.id !== c.id))),
+      revert: () => setChars(prev => (prev.some(x => x.id === c.id)
+        ? prev.map(x => (x.id === c.id ? { ...x, campaignId: c.campaignId, campaignName: c.campaignName } : x))
+        : [...prev, c])),
+      commit: async () => {
+        const res = await api.leaveCampaign(c.id);
+        return !!(res && 'campaignId' in res);
+      },
+      failText: `Couldn't remove ${c.name || 'the character'} from the campaign.`,
+    });
   };
+
+  // ── Bottom note + Undo plumbing ─────────────────────────────────────────
+  // One pending change at a time: starting a new one commits the old one
+  // straight away. Leaving the page (opening a sheet, closing the tab) also
+  // commits it, so an un-undone delete never silently fails to happen.
+  const pendingRef = useRef(null);   // { commit, timer }
+  const noteKey    = useRef(0);
+
+  const showNote = useCallback((text, undo) => {
+    noteKey.current += 1;
+    setNote({ key: noteKey.current, text, undo });
+  }, []);
+
+  const flushPending = useCallback(() => {
+    const p = pendingRef.current;
+    if (!p) return;
+    pendingRef.current = null;
+    clearTimeout(p.timer);
+    p.commit();
+  }, []);
+
+  const withUndo = (text, { apply, revert, commit, failText }) => {
+    flushPending();
+    apply();
+    mutatingRef.current = true;   // a background roster reload mustn't bring the row back
+    const p = {
+      commit: async () => {
+        let ok = false;
+        try { ok = await commit(); } catch { ok = false; }
+        mutatingRef.current = false;
+        if (!ok) { revert(); showNote(failText); }
+      },
+    };
+    p.timer = setTimeout(() => {
+      if (pendingRef.current === p) { pendingRef.current = null; p.commit(); }
+    }, 5000);
+    pendingRef.current = p;
+    showNote(text, () => {
+      if (pendingRef.current !== p) return;
+      clearTimeout(p.timer);
+      pendingRef.current = null;
+      mutatingRef.current = false;
+      revert();
+      setNote(null);
+    });
+  };
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flushPending);
+    return () => { window.removeEventListener('pagehide', flushPending); flushPending(); };
+  }, [flushPending]);
+
+  // Notes stay up long enough to read (at least 2 s, ~17 characters a second);
+  // an Undo note stays for the full 5 s window.
+  useEffect(() => {
+    if (!note) return;
+    const ms = note.undo ? 5000 : Math.max(2000, (note.text.length / 17) * 1000);
+    const t = setTimeout(() => setNote(n => (n && n.key === note.key ? null : n)), ms);
+    return () => clearTimeout(t);
+  }, [note]);
+
+  // Hairline + blur on the top bar only once the page has scrolled.
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const handleJoinDone = (id, campaignId, campaignName) => {
     setChars(prev => prev.map(c => (c.id === id ? { ...c, campaignId, campaignName } : c)));
@@ -2370,390 +2444,313 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
   // campaign-tagged character falls back to here instead of vanishing.
   // !!! const ownChars = chars.filter(c => !c.campaignId || !shownCampaignIds.has(c.campaignId))
 
-  const CharCard = ({ c, canManage = true, canRemoveCampaign = false, onStatus }) => {
+  // ── One row. Called as a function (not <CharCard/>) so React keeps the same
+  // DOM between renders — a component defined inside this one would be a new
+  // type every render, remounting every row and dropping focus (which broke the
+  // inline rename input the moment anything else re-rendered).
+  const renderCard = (c, { canManage = true, canRemoveCampaign = false, onStatus, inGroup = false } = {}) => {
     // Build the menu per viewer/character. An owner (or admin) gets the full set;
     // a GM/admin viewing a campaign member they don't own gets ONLY the eject
     // action. No items → ActionMenu renders nothing.
     const items = [];
     if (canManage) {
-      items.push({ label: 'Rename', onClick: () => setRenamingChar(c) });
-      items.push({ label: 'Share',  onClick: () => setSharingChar(c) });
-      if (onStatus) {
-        if (isActive(c.status)) {
-          // One entry point — the modal handles the four off-roster choices.
-          items.push({ label: 'Archive…', onClick: () => setArchivingChar(c) });
-        } else {
-          items.push({ label: 'Change Status…', onClick: () => setArchivingChar(c) });
-        }
-      }
+      items.push({ label: 'Rename', icon: PencilIcon, onClick: () => setRenamingId(c.id) });
+      items.push({ label: 'Share',  icon: ShareIcon,  onClick: () => setSharingChar(c) });
       items.push(c.campaignId
-        ? { label: 'Remove from Campaign', onClick: () => handleLeaveCampaign(c) }
-        : { label: 'Add to Campaign',      onClick: () => setJoiningChar(c) });
-      // items.push({ label: 'Export Image (test)', onClick: () => handleExportImage(c, 'single') });
-      // items.push({ label: 'Export Tabs (test)',  onClick: () => handleExportImage(c, 'tabs') });
-      // items.push({ label: 'Export Images (.zip)', onClick: () => handleExportImage(c, 'zip') });
-      // items.push({ label: 'Export Sessions (.md)', onClick: () => handleExportSessions(c) });
-      // items.push({ label: 'Export JSON', onClick: () => handleExport(c) });
-      items.push({ label: 'Export', onClick: () => handleExport(c) });
-      items.push({ label: 'Assign Ownership', onClick: () => setTransferringChar(c) });
-      items.push({ label: 'Delete', danger: true, onClick: (e) => handleDelete(e, c.id) });
+        ? { label: 'Remove from campaign', icon: SwordsIcon, onClick: () => handleLeaveCampaign(c) }
+        : { label: 'Add to campaign',      icon: SwordsIcon, onClick: () => setJoiningChar(c) });
+      if (onStatus) {
+        // One entry point — the modal handles the four off-roster choices.
+        items.push({ label: isActive(c.status) ? 'Archive' : 'Change status', icon: BoxIcon, onClick: () => setArchivingChar(c) });
+      }
+      items.push({ label: 'Export', icon: DownloadIcon, onClick: () => handleExport(c) });
+      items.push({ label: 'Assign ownership', icon: UserIcon, onClick: () => setTransferringChar(c) });
+      items.push({ divider: true });
+      items.push({ label: 'Delete', icon: TrashIcon, danger: true, onClick: () => handleDelete(c) });
     } else if (canRemoveCampaign && c.campaignId) {
-      items.push({ label: 'Remove from Campaign', onClick: () => handleLeaveCampaign(c) });
+      items.push({ label: 'Remove from campaign', icon: SwordsIcon, onClick: () => handleLeaveCampaign(c) });
     }
 
+    const name   = c.name || 'Unnamed Character';
+    const status = statusMeta(c.status);
+    // The Inactive section already says "inactive"; only the other off-roster
+    // states (deceased / retired / shelved) earn a badge.
+    const showStatus = status.Icon && c.status !== 'inactive' && c.status !== 'archived';
+    const Glyph = status.Icon;
+    const renaming = renamingId === c.id;
+
     return (
-      <div className="char-card" key={c.id} onClick={() => onSelect(c.id)} style={{ marginBottom: '0.5rem' }}>
-        <div>
-          <div className="char-name">{c.name || 'Unnamed Character'}</div>
-          <div className="char-meta">
-            <span>{c.sheetName || ''}</span>
-            {c.campaignName && c.owner === user?.username && (
-              <span style={{ color: 'var(--accent)', marginLeft: '0.4rem' }}>· {c.campaignName}</span>
-            )}
+      <div
+        key={c.id}
+        className="ck-row"
+        role="link"
+        tabIndex={0}
+        aria-label={`Open ${name}`}
+        onClick={() => { if (!renaming) onSelect(c.id); }}
+        onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); }}
+      >
+        <div className="ck-pic" aria-hidden="true">
+          {c.portrait
+            ? <img src={c.portrait} alt="" loading="lazy" />
+            : name.trim().charAt(0).toUpperCase()}
+        </div>
+
+        <div style={{ minWidth: 0 }}>
+          <div className="ck-name">
+            {renaming
+              ? <RenameInput initial={c.name || ''} onDone={(v) => commitRename(c, v)} onCancel={() => setRenamingId(null)} />
+              : name}
+          </div>
+          <div className="ck-meta">
+            <span><span className="t">{c.sheetName || ''}</span></span>
             {c.owner && c.owner !== user?.username && (
-              <span style={{ color: 'var(--accent)', marginLeft: '0.4rem' }}>· {c.owner}</span>
+              <span className="owner" title="Owner"><UserIcon size={13} /><span className="t">{c.owner}</span></span>
             )}
-            {(() => {
-              const meta = statusMeta(c.status);
-              if (!meta.Icon) return null;
-              const Glyph = meta.Icon;
-              return (
-                <span
-                  title={meta.label}
-                  aria-label={meta.label}
-                  style={{
-                    display: 'inline-flex',
-                    verticalAlign: 'middle',
-                    marginLeft: '0.4rem',
-                    color: 'var(--text-dim)',
-                  }}
-                >
-                  <Glyph size={13} />
-                </span>
-              );
-            })()}
+            {!inGroup && c.campaignName && c.owner === user?.username && (
+              <span title="Campaign"><SwordsIcon size={13} /><span className="t">{c.campaignName}</span></span>
+            )}
+            {showStatus && <span className="ck-badge"><Glyph size={12} />{status.label}</span>}
           </div>
         </div>
 
-        {/* Right cluster: shared indicator · date · menu — pinned right as a unit,
-            even when it wraps below the name on a narrow screen. */}
-        <div style={{
-          marginLeft: 'auto',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-        }}>
+        <div className="ck-right">
           {c.hasActiveShare && (
-            <span title="Has active share link" aria-label="Shared" style={{ display: 'inline-flex', color: 'var(--accent)' }}>
-              <ShareIcon size={14} />
+            <span title="Shared by link" aria-label="Shared by link" style={{ display: 'inline-flex', marginRight: '0.35rem' }}>
+              <ShareIcon size={15} />
             </span>
           )}
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
-            {c.updatedAt ? new Date(c.updatedAt).toLocaleDateString() : ''}
-          </div>
-          <ActionMenu items={items} />
+          {c.updatedAt && (
+            <span className="ck-date" title={`Updated ${longDate(c.updatedAt)}`}>{shortDate(c.updatedAt)}</span>
+          )}
+          <ActionMenu items={items} ariaLabel={`Actions for ${name}`} />
+          <ChevronRightIcon size={16} />
         </div>
       </div>
     );
   };
 
-  return (
-    <div style={{ maxWidth: 720, margin: '0 auto', padding: '2rem 1rem' }}>
+  const copyCode = (code) => {
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedCode(code);
+    setTimeout(() => setCopiedCode(cur => (cur === code ? null : cur)), 1500);
+  };
 
-      {/* Header */}
-      <div style={{ marginBottom: '2rem' }}>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.15em', textTransform: 'uppercase', marginBottom: '0.25rem' }}>
-          Keep
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-          <h1 style={{ fontSize: '1.8rem', color: 'var(--text-accent)', letterSpacing: '0.05em', lineHeight: 1.1 }}>Characters</h1>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <button className="btn-primary" onClick={() => setShowNewModal(true)} disabled={creating}>
-              {creating ? 'Creating…' : '+ New Character'}
-            </button>
-            <ActionMenu label={user?.username || 'Menu'} items={[
-              user?.admin && { label: iconLabel(GearIcon, 'Admin'),       onClick: () => setShowAdmin(true) },
-              isGM &&        { label: iconLabel(SwordsIcon, 'Campaigns'),  onClick: () => setShowCampaigns(true) },
-              (isGM || hasWorlds) && { label: iconLabel(GlobeIcon, 'Worlds'), onClick: () => onWorlds?.() },
-              {                label: iconLabel(PaletteIcon, 'Appearance'), onClick: () => setShowAppearance(true) },
-              {                label: iconLabel(SignOutIcon, 'Sign Out'),   onClick: onLogout },
-            ]} />
-          </div>
-        </div>
-      </div>
-
-      {/* version line — hugs the divider just below it */}
-      <VersionTag style={{ display: 'block', marginBottom: '0.4rem' }} />
-
-      {/* divider */}
-      <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--accent), transparent)', marginBottom: '1.5rem' }} />
-
-      {/* ── Search band ── collapses to a bare glyph; the frame grows out of it ── */}
-      {(() => {
-        const isSearching = query.trim().length >= 2;
-        const sorted = searchSort === 'date'
-          ? [...results].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
-          : results;
-        const charCount = new Set(results.map(r => r.id)).size;
-        const term = query.trim();
-
-        return (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '1.5rem' }}>
-              <div style={{
-                position: 'relative', display: 'flex', alignItems: 'center',
-                width: searchOpen ? '100%' : 38, height: 38,
-                background: searchOpen ? 'var(--bg-input)' : 'transparent',
-                border: `1px solid ${searchOpen ? 'var(--border-bright)' : 'transparent'}`,
-                borderRadius: 'var(--radius)', overflow: 'hidden',
-                boxShadow: searchOpen ? '0 0 0 1px var(--accent-glow)' : 'none',
-                transition: 'width 220ms cubic-bezier(0.22,0.61,0.36,1), border-color 180ms ease, background-color 180ms ease',
-              }}>
-                <button
-                  type="button"
-                  aria-label="Search"
-                  onClick={() => (searchOpen ? collapseSearch() : openSearch())}
-                  onMouseEnter={e => { if (!searchOpen) e.currentTarget.style.color = 'var(--text-accent)'; }}
-                  onMouseLeave={e => { if (!searchOpen) e.currentTarget.style.color = 'var(--text-secondary)'; }}
-                  style={{
-                    flex: '0 0 38px', width: 38, height: 38, display: 'flex',
-                    alignItems: 'center', justifyContent: searchOpen ? 'center' : 'flex-end',
-                    paddingRight: searchOpen ? 0 : 2, background: 'none', border: 'none',
-                    cursor: searchOpen ? 'default' : 'pointer',
-                    color: searchOpen ? 'var(--text-dim)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <SearchIcon size={16} />
-                </button>
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={query}
-                  onChange={e => setQuery(e.target.value)}
-                  onBlur={collapseSearch}
-                  onKeyDown={e => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false); e.currentTarget.blur(); } }}
-                  placeholder="Search characters and session notes…"
-                  autoComplete="off"
-                  style={{
-                    flex: '1 1 auto', minWidth: 0, background: 'none', border: 'none',
-                    outline: 'none', boxShadow: 'none', color: 'var(--text-primary)', fontFamily: 'var(--font-body)',
-                    fontSize: '0.95rem', padding: '0 0.2rem',
-                    opacity: searchOpen ? 1 : 0, transition: 'opacity 140ms ease 90ms',
-                  }}
-                />
-                {searchOpen && query && (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => { setQuery(''); searchInputRef.current?.focus(); }}
-                    style={{ flex: '0 0 auto', background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: '1.05rem', lineHeight: 1, padding: '0 0.7rem 0 0.3rem' }}
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {isSearching && (
-              <div style={{ marginBottom: '1.5rem' }}>
-                {/* Results bar: count on the left, sort toggle on the right */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.62rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                    {searchLoading
-                      ? 'Searching…'
-                      : `${results.length} result${results.length === 1 ? '' : 's'} · ${charCount} character${charCount === 1 ? '' : 's'}`}
-                  </div>
-                  {results.length > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.58rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>Sort</span>
-                      {['relevance', 'date'].map(key => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setSearchSort(key)}
-                          style={{
-                            fontFamily: 'var(--font-mono)', fontSize: '0.6rem', letterSpacing: '0.06em', textTransform: 'uppercase',
-                            background: searchSort === key ? 'var(--accent-glow)' : 'none',
-                            border: `1px solid ${searchSort === key ? 'var(--accent-dim)' : 'var(--border)'}`,
-                            borderRadius: '2px', color: searchSort === key ? 'var(--text-primary)' : 'var(--text-dim)',
-                            padding: '0.2rem 0.5rem', cursor: 'pointer',
-                          }}
-                        >
-                          {key === 'relevance' ? 'Relevance' : 'Newest'}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {!searchLoading && results.length === 0 && (
-                  <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-body)', fontSize: '1rem', textAlign: 'center', padding: '2.5rem 1rem', border: '1px dashed var(--border)', borderRadius: '2px' }}>
-                    No matches for “{term}”. Try a name, a concept, or a phrase from your session notes.
-                  </div>
-                )}
-
-                {sorted.map((h, idx) => (
-                  <div
-                    key={`${h.id}-${h.label}-${h.item || ''}-${idx}`}
-                    onClick={() => onSelect(h.id)}
-                    style={{
-                      background: 'var(--bg-surface)', border: '1px solid var(--border)',
-                      borderLeft: '2px solid var(--accent-dim)', borderRadius: 'var(--radius)',
-                      padding: '0.65rem 0.9rem', marginBottom: '0.5rem', cursor: 'pointer',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.6rem' }}>
-                      <span style={{ fontFamily: 'var(--font-display)', fontSize: '1rem', color: 'var(--text-accent)' }}>{h.name}</span>
-                      <span style={{
-                        fontFamily: 'var(--font-mono)', fontSize: '0.58rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-                        color: h.tier === 'notes' ? 'var(--accent)' : 'var(--text-dim)',
-                        border: `1px solid ${h.tier === 'notes' ? 'var(--accent-dim)' : 'var(--border)'}`,
-                        borderRadius: '2px', padding: '0.08rem 0.35rem',
-                      }}>
-                        {h.label}{h.item ? ` · ${h.item}` : ''}
-                      </span>
-                      <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
-                        {h.date ? new Date(h.date).toLocaleDateString() : ''}
-                      </span>
-                    </div>
-                    <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.4, marginTop: '0.25rem' }}>
-                      {highlightMatch(h.snippet, term)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        );
-      })()}
-
-      {loadError && !(query.trim().length >= 2) && (
-        <div style={{
-          color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem',
-          textAlign: 'center', padding: '2rem', border: '1px dashed var(--border)',
-          borderRadius: '2px',
-        }}>
-          <div style={{ marginBottom: '0.75rem' }}>{loadError}</div>
-          <button
-            onClick={loadRoster}
-            style={{
-              fontFamily: 'var(--font-mono)', fontSize: '0.75rem',
-              padding: '0.4rem 0.9rem', background: 'transparent',
-              color: 'var(--accent)', border: '1px solid var(--accent-dim)',
-              borderRadius: '2px', cursor: 'pointer',
-            }}
-          >
-            Retry
+  const renderCampaign = (camp, { dim = false } = {}) => (
+    <section key={camp.id} className="ck-group">
+      <div className="ck-group-h">
+        <SwordsIcon size={16} />
+        <h2>{camp.name}</h2>
+        {camp.joinCode && (
+          <button type="button" className="ck-code" onClick={() => copyCode(camp.joinCode)}
+            title="Join code — copy it for your players" aria-label={`Copy join code ${camp.joinCode}`}>
+            {camp.joinCode}
+            {copiedCode === camp.joinCode ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
           </button>
-        </div>
-      )}
+        )}
+      </div>
+      <div className={`ck-rows${dim ? ' dim' : ''}`} style={dim ? { opacity: 0.65 } : undefined}>
+        {camp.characters.length === 0
+          ? <div className="ck-quiet">No characters yet. Players join with the code.</div>
+          : camp.characters.map(c => renderCard(c, { canManage: c.owner === user?.username, canRemoveCampaign: true, inGroup: true }))}
+      </div>
+    </section>
+  );
 
-      {loading && !loadError && !(query.trim().length >= 2) && (
-        <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem', textAlign: 'center', padding: '2rem' }}>
-          Loading...
-        </div>
-      )}
+  const toggleArchived = () => setShowArchived(v => {
+    const next = !v;
+    sessionStorage.setItem('ck-showArchived', next);
+    return next;
+  });
 
-      {!loading && !(query.trim().length >= 2) && (
-        <>
-          {myChars.length === 0 && otherChars.length === 0 && gmCampaigns.length === 0 && (
-            <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-body)', fontSize: '1rem', textAlign: 'center', padding: '3rem 1rem', border: '1px dashed var(--border)', borderRadius: '2px' }}>
-              No characters yet. Create one to begin.
-            </div>
+  const isSearching = query.trim().length >= 2;
+  const term = query.trim();
+  const sortedHits = searchSort === 'date'
+    ? [...results].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+    : results;
+  const hitChars = new Set(results.map(r => r.id)).size;
+  const nothingYet = myChars.length === 0 && otherChars.length === 0 && gmCampaigns.length === 0;
+
+  return (
+    <div className="ck ck-page">
+
+      {/* ── Top bar: title, search, the one filled button, account menu ── */}
+      <header className={`ck-bar${scrolled ? ' scrolled' : ''}`}>
+        <h1>Characters</h1>
+
+        <div className={`ck-search${searchOpen ? ' open' : ''}`}>
+          <button type="button" className="ck-icon-btn" aria-label="Search" title="Search"
+            onClick={() => (searchOpen ? searchInputRef.current?.focus() : openSearch())}>
+            <SearchIcon size={17} />
+          </button>
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onBlur={collapseSearch}
+            onKeyDown={e => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false); e.currentTarget.blur(); } }}
+            placeholder="Search characters and notes"
+            aria-label="Search characters and notes"
+            autoComplete="off"
+            tabIndex={searchOpen ? 0 : -1}
+          />
+          {searchOpen && query && (
+            <button type="button" className="ck-icon-btn" aria-label="Clear search"
+              onMouseDown={e => e.preventDefault() /* keep focus in the input */}
+              onClick={() => { setQuery(''); searchInputRef.current?.focus(); }}>
+              <XIcon size={15} />
+            </button>
+          )}
+        </div>
+
+        <button type="button" className="ck-primary" onClick={() => setShowNewModal(true)} disabled={creating}>
+          <PlusIcon size={15} />
+          <span>{creating ? 'Creating…' : <>New<span className="long"> character</span></>}</span>
+        </button>
+
+        <ActionMenu
+          triggerClassName="ck-avatar-btn"
+          ariaLabel="Account menu"
+          trigger={<>
+            <span className="ck-me">{(user?.username || '?').charAt(0).toUpperCase()}</span>
+            <span className="ck-chev"><ChevronDownIcon size={14} /></span>
+          </>}
+          items={[
+            user?.admin &&         { label: 'Admin',      icon: GearIcon,    onClick: () => setShowAdmin(true) },
+            isGM &&                { label: 'Campaigns',  icon: SwordsIcon,  onClick: () => setShowCampaigns(true) },
+            (isGM || hasWorlds) && { label: 'Worlds',     icon: GlobeIcon,   onClick: () => onWorlds?.() },
+            {                        label: 'Appearance', icon: PaletteIcon, onClick: () => setShowAppearance(true) },
+            { divider: true },
+            {                        label: 'Sign out',   icon: SignOutIcon, onClick: onLogout },
+          ]}
+          footer={<>
+            Signed in as {user?.username}<br />
+            Keep <VersionTag style={{ fontFamily: 'inherit', fontSize: 'inherit', letterSpacing: 0, color: 'inherit' }} />
+          </>}
+        />
+      </header>
+
+      {/* ── Search results (characters, notes, sessions) ── */}
+      {isSearching && (
+        <section className="ck-group" style={{ marginTop: '0.25rem' }}>
+          <div className="ck-group-h" style={{ flexWrap: 'wrap', rowGap: '0.4rem' }}>
+            <span style={{ marginRight: 'auto', fontSize: '0.95rem' }}>
+              {searchLoading
+                ? 'Searching…'
+                : results.length === 0
+                  ? null
+                  : `${results.length} ${results.length === 1 ? 'match' : 'matches'} in ${hitChars} ${hitChars === 1 ? 'character' : 'characters'}`}
+            </span>
+            {results.length > 1 && (
+              <span className="ck-seg" role="group" aria-label="Sort matches">
+                {['relevance', 'date'].map(key => (
+                  <button key={key} type="button" aria-pressed={searchSort === key} onClick={() => setSearchSort(key)}>
+                    {key === 'relevance' ? 'Best match' : 'Newest'}
+                  </button>
+                ))}
+              </span>
+            )}
+          </div>
+
+          {!searchLoading && results.length === 0 && (
+            <div className="ck-quiet">No character or note matches “{term}”.</div>
           )}
 
-          {myActive.length > 0 && (
-            <>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
-                My Characters
+          {sortedHits.map((h, idx) => (
+            <div key={`${h.id}-${h.label}-${h.item || ''}-${idx}`} className="ck-hit" role="link" tabIndex={0}
+              onClick={() => onSelect(h.id)}
+              onKeyDown={e => { if (e.key === 'Enter') onSelect(h.id); }}>
+              <div className="ck-hit-top">
+                <span className="ck-name" style={{ flex: '0 1 auto' }}>{h.name}</span>
+                <span className="ck-badge" style={{ display: 'inline-flex', alignItems: 'center', flex: 'none' }}>{h.label}</span>
+                {h.item && <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.item}</span>}
+                {h.date && <span className="ck-date" style={{ marginLeft: 'auto', color: 'var(--text-dim)' }} title={longDate(h.date)}>{shortDate(h.date)}</span>}
               </div>
-              {myActive.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} onStatus={handleStatus}/>)}
-            </>
+              <div className="ck-hit-snip">{highlightMatch(h.snippet, term)}</div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* ── The list ── */}
+      {!isSearching && loadError && (
+        <div className="ck-quiet" style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', paddingTop: '1.5rem' }}>
+          <span>{loadError}</span>
+          <button type="button" className="ck-primary" onClick={loadRoster}>Try again</button>
+        </div>
+      )}
+
+      {!isSearching && loading && !loadError && (
+        <div aria-busy="true" aria-label="Loading characters" style={{ marginTop: '0.25rem' }}>
+          <div className="ck-skel" /><div className="ck-skel" /><div className="ck-skel" />
+        </div>
+      )}
+
+      {!isSearching && !loading && (
+        <div className="ck-list">
+          {nothingYet && <div className="ck-quiet" style={{ paddingTop: '1.5rem' }}>No characters yet.</div>}
+
+          {myActive.length > 0 && (
+            <section className="ck-group">
+              <div className="ck-rows">
+                {myActive.map(c => renderCard(c, { canManage: c.owner === user?.username, onStatus: handleStatus }))}
+              </div>
+            </section>
           )}
 
           {otherChars.length > 0 && (
-            <div style={{ marginTop: myChars.length > 0 ? '1.5rem' : 0 }}>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
-                Free Agents
+            <section className="ck-group">
+              <div className="ck-group-h"><UserIcon size={16} /><h2>Free agents</h2></div>
+              <div className="ck-rows">
+                {otherChars.map(c => renderCard(c, { canManage: c.owner === user?.username }))}
               </div>
-              {otherChars.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} />)}
-            </div>
+            </section>
           )}
 
-          {gmCampaigns.map(camp => (
-            <div key={camp.id} style={{ marginTop: '1.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', marginBottom: '0.5rem' }}>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-                  Campaign — {camp.name}
-                </div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--accent)', letterSpacing: '0.1em' }}>
-                  {camp.joinCode}
-                </div>
-              </div>
-              <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--border), transparent)', marginBottom: '0.5rem' }} />
-              {camp.characters.length === 0
-                ? <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', padding: '0.5rem 0' }}>No characters in this campaign yet.</div>
-                : camp.characters.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} canRemoveCampaign />)
-              }
-            </div>
-          ))}
+          {gmCampaigns.map(camp => renderCampaign(camp))}
 
           {myInactive.length > 0 && (
-            <div style={{ marginTop: '1.5rem' }}>
-              <div
-                onClick={() => setShowArchived(v => {
-                  const next = !v;
-                  sessionStorage.setItem('ck-showArchived', next);
-                  return next;
-                })}
-                style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.5rem', cursor: 'pointer', userSelect: 'none' }}
-              >
-                {showArchived ? '▾' : '▸'} Inactive ({myInactive.length})
+            <section className="ck-group">
+              <div className="ck-group-h">
+                <button type="button" className="ck-disclose" aria-expanded={showArchived} onClick={toggleArchived}>
+                  <span className="ck-chev"><ChevronDownIcon size={15} /></span>
+                  Inactive <span className="n">{myInactive.length}</span>
+                </button>
               </div>
               {showArchived && (
-                <>
-                  <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--border), transparent)', marginBottom: '0.5rem' }} />
-                  {myInactive.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} onStatus={handleStatus} />)}
-                </>
+                <div className="ck-rows">
+                  {myInactive.map(c => renderCard(c, { canManage: c.owner === user?.username, onStatus: handleStatus }))}
+                </div>
               )}
-            </div>
-           )}
+            </section>
+          )}
 
           {archivedCampaigns.length > 0 && (
-            <div style={{ marginTop: '1.5rem' }}>
-              <div
-                onClick={() => setShowArchivedCampaigns(v => !v)}
-                style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.5rem', cursor: 'pointer', userSelect: 'none' }}
-              >
-                {showArchivedCampaigns ? '▾' : '▸'} Archived Campaigns ({archivedCampaigns.length})
+            <section className="ck-group">
+              <div className="ck-group-h">
+                <button type="button" className="ck-disclose" aria-expanded={showArchivedCampaigns}
+                  onClick={() => setShowArchivedCampaigns(v => !v)}>
+                  <span className="ck-chev"><ChevronDownIcon size={15} /></span>
+                  Archived campaigns <span className="n">{archivedCampaigns.length}</span>
+                </button>
               </div>
-              {showArchivedCampaigns && archivedCampaigns.map(camp => (
-                <div key={camp.id} style={{ marginTop: '1rem', opacity: 0.7 }}>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', marginBottom: '0.5rem' }}>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-                      Campaign — {camp.name}
-                    </div>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--accent)', letterSpacing: '0.1em' }}>
-                      {camp.joinCode}
-                    </div>
-                  </div>
-                  <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--border), transparent)', marginBottom: '0.5rem' }} />
-                  {camp.characters.length === 0
-                    ? <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', padding: '0.5rem 0' }}>No characters in this campaign.</div>
-                    : camp.characters.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} canRemoveCampaign />)
-                  }
-                </div>
-              ))}
-            </div>
+              {showArchivedCampaigns && archivedCampaigns.map(camp => renderCampaign(camp, { dim: true }))}
+            </section>
           )}
-        </>
+        </div>
+      )}
+
+      {note && (
+        <div className="ck-note" role="status" key={note.key}>
+          <span>{note.text}</span>
+          {note.undo && <button type="button" onClick={note.undo}>Undo</button>}
+        </div>
       )}
 
       {showNewModal && <NewCharacterModal onConfirm={handleModalConfirm} onCancel={() => setShowNewModal(false)} />}
       {showCampaigns && <CampaignsModal onClose={() => setShowCampaigns(false)} onStatusChange={(id, status) => setCampaigns(prev => prev.map(c => (c.id === id ? { ...c, status } : c)))} />}
       {showAdmin && <AdminModal currentUser={user} onClose={() => setShowAdmin(false)} />}
       {showAppearance && <AppearanceModal user={user} onUser={onUser} onClose={() => setShowAppearance(false)} />}
-      {renamingChar && <RenameModal character={renamingChar} onConfirm={handleRenameConfirm} onCancel={() => setRenamingChar(null)} />}
       {joiningChar && <AddCampaignModal character={joiningChar} onJoin={handleJoinDone} onCancel={() => setJoiningChar(null)} />}
       {archivingChar && (
         <StatusModal

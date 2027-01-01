@@ -2563,6 +2563,9 @@ app.get('/api/characters', requireAuth, (req, res) => {
         campaignName:   data.campaignName || null,
         status:         data.status || 'active',
         hasActiveShare: (data.shares || []).some(s => new Date(s.expiresAt) > now),
+        // For the row's picture. /portraits is already a public image-only mount,
+        // so sending the URL here exposes nothing the sheet didn't already.
+        portrait:       data.portrait || null,
       });
     }
 
