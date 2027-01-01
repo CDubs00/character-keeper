@@ -1,8 +1,20 @@
+/**
+ * FilesModal.jsx
+ *
+ * The character's Files window (ux-playbook round, step 7): a plain list with a
+ * ⋯ menu per file (Open / Download / Delete), Delete with a 5-second Undo
+ * instead of a confirm, the duplicate check as a one-line banner, and "Add
+ * file" as the one filled button. Files can also be dropped anywhere on the
+ * window. Opening a file shows the full-screen viewer; text files can be
+ * edited there, and Esc never drops unsaved edits.
+ */
 import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../../api';
-import { FileIcon } from './Icons';
+import { FileIcon, DotsIcon, DownloadIcon, TrashIcon, EyeIcon, PencilIcon, PlusIcon, ChevronLeftIcon, XIcon } from './Icons';
+import Dialog from './Dialog';
+import ActionMenu from './ActionMenu';
 
 // Mirrors the server allowlist. The server is authoritative — these just give a
 // friendlier early error and populate the file picker's accept filter.
@@ -11,12 +23,8 @@ const MAX_BYTES = 25 * 1024 * 1024;
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 const TEXT_EXTS  = new Set(['txt', 'md', 'csv']);
-const TYPE_COLOR = {
-  pdf: 'var(--red)',
-  doc: '#4a90c0', docx: '#4a90c0',
-  xls: 'var(--green)', xlsx: 'var(--green)', csv: 'var(--green)',
-  txt: 'var(--text-secondary)', md: 'var(--text-secondary)',
-};
+const KIND = { jpg: 'Image', jpeg: 'Image', png: 'Image', webp: 'Image', gif: 'Image', pdf: 'PDF', md: 'Markdown',
+  txt: 'Text', csv: 'CSV', doc: 'Word', docx: 'Word', xls: 'Excel', xlsx: 'Excel' };
 
 const extOf  = (name) => { const m = /\.([^.]+)$/.exec(name || ''); return m ? m[1].toLowerCase() : ''; };
 const fmtSize = (n) => {
@@ -33,16 +41,16 @@ async function sha256Hex(file) {
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export default function FilesModal({ characterId, characterName, onClose }) {
+export default function FilesModal({ characterId, characterName, onClose, showNote, withUndo }) {
   const [items, setItems]   = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState('');
   const [busy, setBusy]     = useState(false);
   const [dupe, setDupe]     = useState(null);     // { file, match } awaiting a decision
   const [viewer, setViewer] = useState(null);     // { kind, entry, text? }
-  const [confirmKey, setConfirmKey] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef(null);
+  const dragDepth = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -55,14 +63,40 @@ export default function FilesModal({ characterId, characterName, onClose }) {
     return () => { alive = false; };
   }, [characterId]);
 
+  // Dropping a file anywhere while the window is open adds it. The listeners
+  // sit on the window so the drop target is the whole screen, not a box.
+  useEffect(() => {
+    const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    const enter = (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth.current += 1; setDragOver(true); };
+    const over  = (e) => { if (hasFiles(e)) e.preventDefault(); };
+    const leave = (e) => { if (!hasFiles(e)) return; dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragOver(false); };
+    const drop  = (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragOver(false);
+      if (e.dataTransfer.files?.[0]) handleFile(e.dataTransfer.files[0]);
+    };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+  }); // re-bound each render so handleFile sees current state
+
   async function handleFile(file) {
     if (!file) return;
     setError('');
     const ext = extOf(file.name);
-    if (!ACCEPT.split(',').includes(`.${ext}`)) { setError(`"${ext || 'this'}" files aren't allowed.`); return; }
-    if (file.size > MAX_BYTES) { setError('That file is over the 25 MB limit.'); return; }
+    if (!ACCEPT.split(',').includes(`.${ext}`)) { setError(`${ext ? `.${ext}` : 'That kind of'} files can't be added here.`); return; }
+    if (file.size > MAX_BYTES) { setError('That file is over 25 MB.'); return; }
 
-    // Non-blocking duplicate pre-check.
+    // Duplicate check before any bytes are sent.
     try {
       const sha = await sha256Hex(file);
       const res = await api.checkAttachmentDuplicate(characterId, sha);
@@ -81,11 +115,19 @@ export default function FilesModal({ characterId, characterName, onClose }) {
     setItems(res.attachments || []);
   }
 
-  async function remove(key) {
-    setConfirmKey(null);
-    const res = await api.deleteAttachment(characterId, key);
-    if (res?.error) { setError(res.error); return; }
-    setItems(res.attachments || []);
+  // Delete goes away at once with an Undo; the server call waits 5 seconds.
+  function remove(entry) {
+    if (!withUndo) return;
+    let at = -1;
+    withUndo(`Deleted ${entry.name}`, {
+      apply:  () => setItems(prev => { at = prev.findIndex(x => x.key === entry.key); return prev.filter(x => x.key !== entry.key); }),
+      revert: () => setItems(prev => {
+        if (prev.some(x => x.key === entry.key)) return prev;
+        const next = [...prev]; next.splice(at < 0 ? next.length : at, 0, entry); return next;
+      }),
+      commit: async () => { const r = await api.deleteAttachment(characterId, entry.key); return !!(r && !r.error); },
+      failText: `Couldn't delete ${entry.name}. It's back.`,
+    });
   }
 
   function openViewer(entry) {
@@ -96,15 +138,16 @@ export default function FilesModal({ characterId, characterName, onClose }) {
       fetch(api.attachmentUrl(characterId, entry.key))
         .then(r => r.text())
         .then(text => setViewer({ kind: 'text', entry, text }))
-        .catch(() => setError('Could not load that file.'));
+        .catch(() => setError("Couldn't open that file."));
       return;
     }
-    download(entry); // office docs → download
+    download(entry); // Word and Excel files download
   }
 
   function handleViewerSaved(updatedEntry, savedText) {
     setItems(prev => prev.map(it => it.key === updatedEntry.key ? updatedEntry : it));
     setViewer(prev => prev ? { ...prev, entry: updatedEntry, text: savedText } : null);
+    showNote?.('Saved');
   }
 
   function download(entry) {
@@ -116,182 +159,140 @@ export default function FilesModal({ characterId, characterName, onClose }) {
     a.remove();
   }
 
-  const onDrop = (e) => {
-    e.preventDefault();
-    setDragOver(false);
-    if (e.dataTransfer.files?.[0]) handleFile(e.dataTransfer.files[0]);
-  };
-
-  const label = { fontFamily: 'var(--font-mono)', fontSize: '0.62rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase' };
+  const footer = (
+    <>
+      <span className="hint">Drop files here. PDF, Word, Excel, text or images, up to 25 MB.</span>
+      <button type="button" className="ck-primary" onClick={() => inputRef.current?.click()} disabled={busy}>
+        <PlusIcon size={15} />{busy ? 'Adding…' : 'Add file'}
+      </button>
+      <input ref={inputRef} type="file" accept={ACCEPT} hidden
+        onChange={e => { handleFile(e.target.files[0]); e.target.value = ''; }} />
+    </>
+  );
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100,
-    }} onClick={e => e.target === e.currentTarget && onClose()}>
-      <div style={{
-        width: 600, maxWidth: '94vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column',
-        background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '1.5rem',
-      }}>
-        {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.1rem' }}>
-          <div>
-            <h2 style={{ fontSize: '0.9rem', letterSpacing: '0.1em', color: 'var(--text-accent)' }}>Files</h2>
-            {characterName && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{characterName}</div>}
-          </div>
-          <button className="btn-ghost" onClick={onClose} style={{ padding: '0.2rem 0.5rem' }}>✕</button>
-        </div>
-        <div style={{ height: 1, background: 'linear-gradient(90deg, var(--accent), transparent)', marginBottom: '1.1rem' }} />
-
-        {/* Duplicate warning (non-blocking) */}
-        {dupe && (
-          <div style={{
-            display: 'flex', gap: '0.7rem', alignItems: 'flex-start',
-            background: 'var(--accent-glow)', border: '1px solid var(--accent-dim, var(--accent))',
-            borderRadius: 'var(--radius)', padding: '0.7rem 0.85rem', marginBottom: '1rem',
-          }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: '0.88rem', color: 'var(--text-primary)' }}>
-                This is identical to <span style={{ color: 'var(--text-accent)' }}>{dupe.match.name}</span>
-                {dupe.match.uploadedAt ? `, added ${new Date(dupe.match.uploadedAt).toLocaleDateString()}.` : '.'}
+    <>
+      {/* While the viewer is open the list window is hidden, not closed, so
+          going back lands where you were. */}
+      {!viewer && (
+        <Dialog title="Files" sub={characterName} size="md" onClose={onClose} footer={footer}>
+          <div className="ck-fl">
+            {dupe && (
+              <div className="ck-fl-dupe" role="alert">
+                <span>You already have {dupe.match.name}.</span>
+                <button type="button" className="ck-ghost" onClick={() => setDupe(null)}>Skip</button>
+                <button type="button" className="ck-ghost" onClick={() => commitUpload(dupe.file)}>Add it again</button>
               </div>
-              <div style={{ ...label, marginTop: '0.2rem' }}>matched by sha-256 · nothing was uploaded</div>
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem' }}>
-                <button className="btn-primary" style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }}
-                  onClick={() => commitUpload(dupe.file)}>Upload anyway</button>
-                <button className="btn-ghost" style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }}
-                  onClick={() => setDupe(null)}>Skip</button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Dropzone */}
-        <div
-          onClick={() => inputRef.current && inputRef.current.click()}
-          onDragOver={e => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={onDrop}
-          style={{
-            border: `1px dashed ${dragOver ? 'var(--accent)' : 'var(--border-bright)'}`,
-            borderRadius: 'var(--radius)', padding: '0.9rem', textAlign: 'center', cursor: 'pointer', marginBottom: '1rem',
-            background: dragOver ? 'var(--accent-glow)' : 'transparent', transition: 'all 0.12s',
-          }}>
-          <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-            {busy ? 'Uploading…' : 'Drag a file here or click to browse'}
-          </div>
-          <div style={{ ...label, marginTop: '0.25rem', textTransform: 'none', letterSpacing: 0 }}>
-            pdf · docx · xlsx · txt · md · csv · images &nbsp;•&nbsp; 25 MB max
-          </div>
-          <input ref={inputRef} type="file" accept={ACCEPT} style={{ display: 'none' }}
-            onChange={e => { handleFile(e.target.files[0]); e.target.value = ''; }} />
-        </div>
-
-        {error && <div style={{ color: 'var(--red)', fontSize: '0.8rem', marginBottom: '0.8rem' }}>{error}</div>}
-
-        {/* Section label */}
-        <div style={{ ...label, marginBottom: '0.6rem' }}>Attachments · {items.length}</div>
-
-        {/* Grid */}
-        <div style={{ overflow: 'auto' }}>
-          {loading ? (
-            <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading…</div>
-          ) : items.length === 0 ? (
-            <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', padding: '0.5rem 0' }}>
-              No files yet — add handouts, backstory, maps, or session notes.
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: '0.6rem' }}>
-              {items.map(entry => {
-                const ext = entry.ext || extOf(entry.name);
-                const isImg = IMAGE_EXTS.has(ext);
-                return (
-                  <div key={entry.key} style={{
-                    border: '1px solid var(--border)', background: 'var(--bg-raised)', borderRadius: 'var(--radius)',
-                    overflow: 'hidden', position: 'relative',
-                  }}
-                    onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--border-bright)'; }}
-                    onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; }}>
-                    {/* Remove control */}
-                    {confirmKey === entry.key ? (
-                      <div style={{
-                        position: 'absolute', inset: 0, zIndex: 2, background: 'rgba(0,0,0,0.82)',
-                        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', padding: '0.5rem',
-                      }}>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)', textAlign: 'center' }}>Remove this file?</div>
-                        <div style={{ display: 'flex', gap: '0.4rem' }}>
-                          <button className="btn-danger" style={{ fontSize: '0.68rem', padding: '0.2rem 0.5rem' }} onClick={() => remove(entry.key)}>Remove</button>
-                          <button className="btn-ghost" style={{ fontSize: '0.68rem', padding: '0.2rem 0.5rem' }} onClick={() => setConfirmKey(null)}>Cancel</button>
-                        </div>
+            )}
+            {error && <div className="ck-err" role="alert">{error}</div>}
+            {loading ? (
+              <p className="ck-fl-empty">Loading…</p>
+            ) : items.length === 0 ? (
+              <p className="ck-fl-empty">No files yet. Add handouts, maps, backstory or session notes.</p>
+            ) : (
+              <div className="ck-rows">
+                {items.map(entry => {
+                  const ext = entry.ext || extOf(entry.name);
+                  const open = () => openViewer(entry);
+                  return (
+                    <div key={entry.key} className="ck-fl-row" role="button" tabIndex={0}
+                      aria-label={`Open ${entry.name}`}
+                      onClick={(e) => { if (!e.target.closest('.ck-right')) open(); }}
+                      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } }}>
+                      <div className="ck-fl-pic" aria-hidden="true">
+                        {IMAGE_EXTS.has(ext)
+                          ? <img src={api.attachmentUrl(characterId, entry.key)} alt="" />
+                          : <FileIcon size={20} />}
                       </div>
-                    ) : (
-                      <button title="Remove" onClick={(e) => { e.stopPropagation(); setConfirmKey(entry.key); }}
-                        style={{
-                          position: 'absolute', top: 4, right: 4, zIndex: 1, width: '1.3rem', height: '1.3rem',
-                          border: 'none', borderRadius: 'var(--radius)', cursor: 'pointer', lineHeight: 1,
-                          background: 'rgba(0,0,0,0.5)', color: 'var(--text-secondary)', fontSize: '0.85rem',
-                        }}>✕</button>
-                    )}
-
-                    <div onClick={() => openViewer(entry)} style={{ cursor: 'pointer' }}>
-                      <div style={{ height: 88, background: 'var(--bg-input)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        {isImg ? (
-                          <img src={api.attachmentUrl(characterId, entry.key)} alt={entry.name}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        ) : (
-                          <FileIcon size={34} style={{ color: TYPE_COLOR[ext] || 'var(--text-secondary)' }} />
-                        )}
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ck-name">{entry.name}</div>
+                        <div className="ck-meta"><span>{KIND[ext] || 'File'}</span><span>{fmtSize(entry.size)}</span></div>
                       </div>
-                      <div style={{ padding: '0.45rem 0.5rem', borderTop: '1px solid var(--border)' }}>
-                        <div style={{ fontSize: '0.85rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                          title={entry.name}>{entry.name}</div>
-                        <div style={{ ...label }}>{ext.toUpperCase()} · {fmtSize(entry.size)}</div>
+                      <div className="ck-right">
+                        <ActionMenu
+                          ariaLabel={`Actions for ${entry.name}`}
+                          trigger={<DotsIcon size={16} />}
+                          triggerClassName="ck-icon-btn"
+                          items={[
+                            { label: 'Open', icon: EyeIcon, onClick: open },
+                            { label: 'Download', icon: DownloadIcon, onClick: () => download(entry) },
+                            { divider: true },
+                            { label: 'Delete', icon: TrashIcon, danger: true, onClick: () => remove(entry) },
+                          ]}
+                        />
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+                  );
+                })}
+              </div>
+            )}
+            {dragOver && <div className="ck-fl-drop">Drop to add</div>}
+          </div>
+        </Dialog>
+      )}
 
-      {/* Viewers */}
       {viewer && (
         <Viewer
           viewer={viewer}
           url={api.attachmentUrl(characterId, viewer.entry.key)}
           onDownload={() => download(viewer.entry)}
-          onClose={() => setViewer(null)}
+          onBack={() => setViewer(null)}
+          onClose={onClose}
           onSaved={handleViewerSaved}
           characterId={characterId}
         />
       )}
-    </div>
+    </>
   );
 }
 
 const EDITABLE_EXTS = new Set(['txt', 'md', 'csv']);
 
-function Viewer({ viewer, url, onDownload, onClose, onSaved, characterId }) {
+// Full-screen file view. ‹ Files goes back to the list, × closes both. While
+// editing, Esc or Cancel with no changes leaves edit mode; with changes, Esc
+// only says so (the edits are never dropped by a stray key).
+function Viewer({ viewer, url, onDownload, onBack, onClose, onSaved, characterId }) {
   const { kind, entry, text } = viewer;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft]     = useState('');
   const [saving, setSaving]   = useState(false);
   const [saveErr, setSaveErr] = useState('');
+  const [warn, setWarn]       = useState(false);
+  const backRef = useRef(null);
+  const editRef = useRef(null);
+  const ext = entry.ext || extOf(entry.name);
+  const canEdit = kind === 'text' && EDITABLE_EXTS.has(ext);
+  const dirty = editing && draft !== (text || '');
 
-  const canEdit = kind === 'text' && EDITABLE_EXTS.has(entry.ext || extOf(entry.name));
+  const state = useRef({});
+  state.current = { editing, dirty, onBack };
 
-  function startEdit() {
-    setDraft(text || '');
-    setSaveErr('');
-    setEditing(true);
-  }
+  // Capture phase, so the viewer hears Esc before anything underneath it.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      const s = state.current;
+      if (s.editing) {
+        if (s.dirty) { setWarn(true); return; }
+        setEditing(false);
+        return;
+      }
+      s.onBack();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
-  function cancelEdit() {
-    setEditing(false);
-    setSaveErr('');
-  }
+  useEffect(() => {
+    if (editing) {
+      const t = editRef.current;
+      if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
+    } else backRef.current?.focus({ preventScroll: true });
+  }, [editing]);
+
+  function startEdit() { setDraft(text || ''); setSaveErr(''); setWarn(false); setEditing(true); }
+  function cancelEdit() { setEditing(false); setSaveErr(''); setWarn(false); }
 
   async function save() {
     setSaving(true);
@@ -300,92 +301,63 @@ function Viewer({ viewer, url, onDownload, onClose, onSaved, characterId }) {
     setSaving(false);
     if (res?.error) { setSaveErr(res.error); return; }
     setEditing(false);
+    setWarn(false);
     onSaved(res.attachment, draft);
   }
 
-  const bar = (
-    <div style={{
-      display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.7rem 1rem',
-      borderBottom: '1px solid var(--border)', background: 'var(--bg-surface)',
-    }}>
-      <div style={{ flex: 1, fontSize: '0.9rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.name}</div>
-      {saveErr && <div style={{ fontSize: '0.75rem', color: 'var(--red)' }}>{saveErr}</div>}
-      {canEdit && !editing && (
-        <button className="btn-ghost" style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }} onClick={startEdit}>Edit</button>
-      )}
-      {editing && (
-        <>
-          <button className="btn-primary" style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }} onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
-          <button className="btn-ghost" style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }} onClick={cancelEdit} disabled={saving}>Cancel</button>
-        </>
-      )}
-      {!editing && <button className="btn-ghost" style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }} onClick={onDownload}>Download</button>}
-      <button className="btn-ghost" style={{ padding: '0.2rem 0.5rem' }} onClick={onClose}>✕</button>
-    </div>
-  );
+  let body;
+  if (editing) {
+    body = (
+      <div className="ck-fv-doc">
+        <textarea ref={editRef} className={'ck-fv-edit' + (ext === 'csv' ? ' mono' : '')} value={draft}
+          onChange={e => { setDraft(e.target.value); if (warn) setWarn(false); }}
+          aria-label={`Edit ${entry.name}`} spellCheck={false} />
+      </div>
+    );
+  } else if (kind === 'image') {
+    body = <div className="ck-fv-img"><img src={url} alt={entry.name} /></div>;
+  } else if (kind === 'pdf') {
+    body = <div className="ck-fv-img"><iframe src={url} title={entry.name} className="ck-fv-pdf" /></div>;
+  } else if (ext === 'md') {
+    body = <div className="ck-fv-doc"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text || ''}</ReactMarkdown></div>;
+  } else {
+    body = <div className="ck-fv-doc"><pre>{text}</pre></div>;
+  }
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.88)', zIndex: 110,
-      display: 'flex', flexDirection: 'column',
-    }} onClick={e => e.target === e.currentTarget && onClose()}>
-      {bar}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem' }}>
-        {kind === 'image' && (
-          <img src={url} alt={entry.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+    <div className="ck-fv ck" role="dialog" aria-modal="true" aria-label={entry.name}>
+      <div className="ck-fv-bar">
+        <button ref={backRef} type="button" className="ck-ghost" style={{ paddingLeft: '.5rem' }} onClick={() => {
+          if (dirty) { setWarn(true); return; }
+          onBack();
+        }}>
+          <ChevronLeftIcon size={16} />Files
+        </button>
+        <div className="nm">{entry.name}</div>
+        {canEdit && !editing && (
+          <button type="button" className="ck-ghost" onClick={startEdit}><PencilIcon size={14} />Edit</button>
         )}
-        {kind === 'pdf' && (
-          <iframe src={url} title={entry.name} style={{ width: '100%', height: '100%', border: '1px solid var(--border)', background: '#fff' }} />
+        {!editing && (
+          <button type="button" className="ck-icon-btn" onClick={onDownload} aria-label="Download" title="Download">
+            <DownloadIcon size={17} />
+          </button>
         )}
-        {kind === 'text' && !editing && entry.ext !== 'md' && (
-          <pre style={{
-            width: '100%', height: '100%', margin: 0, overflow: 'auto',
-            background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-            padding: '1rem', color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem',
-            whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          }}>{text}</pre>
-        )}
-        {kind === 'text' && !editing && entry.ext === 'md' && (
-          <div style={{
-            width: '100%', height: '100%', overflow: 'auto',
-            background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-            padding: '1.5rem 2rem', color: 'var(--text-primary)', fontSize: '0.9rem', lineHeight: 1.7,
-            '--md-heading': 'var(--text-accent)',
-          }}>
-            <style>{`
-              .ck-md h1,.ck-md h2,.ck-md h3,.ck-md h4 { color: var(--text-accent); margin: 1.2em 0 0.4em; font-weight: 600; }
-              .ck-md h1 { font-size: 1.4em; } .ck-md h2 { font-size: 1.2em; } .ck-md h3 { font-size: 1em; }
-              .ck-md p { margin: 0.6em 0; }
-              .ck-md ul,.ck-md ol { padding-left: 1.4em; margin: 0.5em 0; }
-              .ck-md li { margin: 0.25em 0; }
-              .ck-md code { font-family: var(--font-mono); font-size: 0.82em; background: var(--bg-raised); padding: 0.1em 0.35em; border-radius: 3px; }
-              .ck-md pre { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.8em 1em; overflow: auto; }
-              .ck-md pre code { background: none; padding: 0; }
-              .ck-md blockquote { border-left: 3px solid var(--accent); margin: 0.6em 0; padding: 0.3em 0.8em; color: var(--text-secondary); }
-              .ck-md a { color: var(--text-accent); }
-              .ck-md hr { border: none; border-top: 1px solid var(--border); margin: 1em 0; }
-              .ck-md table { border-collapse: collapse; font-size: 0.85em; }
-              .ck-md th,.ck-md td { border: 1px solid var(--border); padding: 0.4em 0.7em; }
-              .ck-md th { background: var(--bg-raised); color: var(--text-accent); }
-            `}</style>
-            <div className="ck-md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text || ''}</ReactMarkdown></div>
-          </div>
-        )}
-        {kind === 'text' && editing && (
-          <textarea
-            value={draft}
-            onChange={e => setDraft(e.target.value)}
-            style={{
-              width: '100%', height: '100%', margin: 0, resize: 'none', boxSizing: 'border-box',
-              background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-              padding: '1rem', color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem',
-              lineHeight: 1.6, outline: 'none',
-            }}
-            spellCheck={false}
-            autoFocus
-          />
-        )}
+        <button type="button" className="ck-icon-btn" aria-label="Close" title="Close" onClick={() => {
+          if (dirty) { setWarn(true); return; }
+          onClose();
+        }}>
+          <XIcon size={18} />
+        </button>
       </div>
+      <div className="ck-fv-body">{body}</div>
+      {editing && (
+        <div className="ck-fv-foot">
+          {saveErr ? <span className="hint err" role="alert">{saveErr}</span>
+            : warn ? <span className="hint" role="status">You have changes here. Use Cancel to drop them.</span> : null}
+          <button type="button" className="ck-ghost" onClick={cancelEdit} disabled={saving}>Cancel</button>
+          <button type="button" className="ck-primary" onClick={save} disabled={saving || !dirty}>{saving ? 'Saving…' : 'Save'}</button>
+        </div>
+      )}
     </div>
   );
 }

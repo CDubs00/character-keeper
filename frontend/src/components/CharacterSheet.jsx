@@ -16,7 +16,8 @@ import DiceTray from './DiceTray';
 import RollLog from './shared/RollLog';
 import FilesModal from './shared/FilesModal';
 import { api } from '../api';
-import { SwordsIcon, DiceIcon, FileIcon } from './shared/Icons';
+import { SwordsIcon, DiceIcon, FileIcon, LogIcon, ChevronLeftIcon, CheckIcon, WarnIcon } from './shared/Icons';
+import useUndoNote from './shared/useUndoNote';
 
 const AUTOSAVE_DELAY_MS = 800;
 
@@ -27,6 +28,7 @@ export default function CharacterSheet({ user }) {
   const [char,      setChar]      = useState(null);
   const [bundle,    setBundle]    = useState(null);
   const [loading,   setLoading]   = useState(true);
+  const { showNote, withUndo, el: noteEl } = useUndoNote();
   const [error,     setError]     = useState(null);   // { message, status } | null
   const [saveState, setSaveState] = useState('saved');
 
@@ -40,18 +42,6 @@ export default function CharacterSheet({ user }) {
   const [rolls,         setRolls]         = useState([]);    // this character's roll log
   const [filesOpen,           setFilesOpen]           = useState(false);
   const [attachmentsAllowed,  setAttachmentsAllowed]  = useState(false); // admin gate for the Files button
-
-  // Track a narrow viewport so the header can drop the name onto its own row
-  // below the buttons (inline styles can't carry a media query).
-  const [isMobile, setIsMobile] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 640px)');
-    const onChange = (e) => setIsMobile(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
 
   // Whether the admin has enabled file attachments — gates the Files button so a
   // disabled instance doesn't show an entry point that 403s on use.
@@ -190,86 +180,45 @@ export default function CharacterSheet({ user }) {
   return (
     <div className="character-sheet-wrapper">
 
-      {/* Top bar: back nav + name + share + save indicator */}
-      <div style={{
-        display:      'flex',
-        alignItems:   'center',
-        justifyContent: 'space-between',
-        flexWrap:     'wrap',
-        gap:          '0.5rem',
-        rowGap:       isMobile ? '0.4rem' : '0.5rem',
-        padding:      '0.5rem 1rem',
-        borderBottom: '1px solid var(--border)',
-        background:   'var(--bg-surface)',
-        position:     'sticky',
-        top:          0,
-        zIndex:       100,
-      }}>
-        {/* Left column — fixed width, never shrinks */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: '0 0 auto', order: 1 }}>
-          <button className="btn-ghost" onClick={() => navigate('/characters')}
-            style={{ fontSize: '0.75rem', padding: '0.2rem 0.6rem' }}>
-            ← Back
-          </button>
-          {/* Toggles the dice drawer. Hidden if the bundle opts out of dice
-              (schema.dice.enabled === false). */}
-          {diceAvailable && (
-            <button className="btn-ghost" onClick={() => setDiceOpen((o) => !o)}
-              title="Dice tray" aria-label="Dice tray"
-              style={{ padding: '0.2rem 0.2rem', lineHeight: 0,
-                display: 'inline-flex', alignItems: 'center' }}>
-              <DiceIcon size={17} />
-            </button>
-          )}
-        </div>
-
-        {/* Center — desktop: grows in the middle (basis 0) and truncates.
-            Mobile: full-width (basis 100%) on its own row BELOW the buttons via
-            order, so the name + campaign aren't crammed against the controls. */}
-        <div style={{
-          flex: isMobile ? '1 1 100%' : '1 1 0%',
-          order: isMobile ? 3 : 2,
-          minWidth: 0,
-          textAlign: 'center',
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          fontFamily: 'var(--font-display)',
-          fontSize: '0.95rem',
-          color: 'var(--text-accent)',
-          letterSpacing: '0.04em',
-        }}>
-          {char.info?.name || 'Unnamed Character'}
+      {/* Top bar (ux-playbook step 7): back, name + campaign, save state, then
+          the three tools as plain icon buttons. Dice and Roll log show as
+          pressed while open. Files only when the admin allows attachments. */}
+      <header className="ck-sb ck">
+        <button type="button" className="ck-icon-btn" onClick={() => navigate('/characters')}
+          aria-label="Back to characters" title="Back to characters">
+          <ChevronLeftIcon size={18} />
+        </button>
+        <div className="who">
+          <div className="nm">{char.info?.name || 'Unnamed character'}</div>
           {char.campaignName?.trim() && (
-            <>
-              <SwordsIcon size={14} style={{ verticalAlign: 'middle', margin: '0 0.35rem' }} />
-              {char.campaignName}
-            </>
+            <div className="camp"><SwordsIcon size={13} />{char.campaignName}</div>
           )}
         </div>
-
-        {/* Right column — fixed width, never shrinks. On mobile it stays on the
-            top row (order 2) opposite the buttons; the name drops below. */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: '0 0 auto',
-          order: isMobile ? 2 : 3 }}>
-          {/* Files panel — opposite the dice/log on the left, so an attachment is
-              reachable mid-session without leaving the sheet. Gated on the admin
-              setting, same as the dice button is gated on the bundle. */}
-          {attachmentsAllowed && (
-            <button className="btn-ghost" onClick={() => setFilesOpen(true)}
-              title="Files" aria-label="Files"
-              style={{ padding: '0.2rem 0.2rem', lineHeight: 0,
-                display: 'inline-flex', alignItems: 'center' }}>
-              <FileIcon size={17} />
-            </button>
-          )}
-          <div className={`save-indicator save-${saveState}`} style={{ position: 'static' }}>
-            {saveState === 'saving' && '● Saving…'}
-            {saveState === 'saved'  && '✓ Saved'}
-            {saveState === 'error'  && '✗ Save failed'}
-          </div>
-        </div>
-      </div>
+        {saveState === 'saving' && <span className="save" role="status">Saving…</span>}
+        {saveState === 'saved' && <span className="save ok" role="status"><CheckIcon size={13} />Saved</span>}
+        {saveState === 'error' && (
+          <span className="save err" role="alert">
+            <WarnIcon size={14} />Couldn't save
+            <button type="button" onClick={() => { pendingChar.current = pendingChar.current || char; flush(); }}>Try again</button>
+          </span>
+        )}
+        {diceAvailable && (
+          <button type="button" className="ck-icon-btn" onClick={() => setDiceOpen((o) => !o)}
+            aria-pressed={diceOpen} aria-label="Dice" title="Dice">
+            <DiceIcon size={18} />
+          </button>
+        )}
+        <button type="button" className="ck-icon-btn" onClick={() => setLogOpen((o) => !o)}
+          aria-pressed={logOpen} aria-label="Roll log" title="Roll log">
+          <LogIcon size={18} />
+        </button>
+        {attachmentsAllowed && (
+          <button type="button" className="ck-icon-btn" onClick={() => setFilesOpen(true)}
+            aria-label="Files" title="Files">
+            <FileIcon size={18} />
+          </button>
+        )}
+      </header>
 
       <SheetRenderer char={char} update={update} charId={id} />
 
@@ -280,18 +229,19 @@ export default function CharacterSheet({ user }) {
           panel) current without RollLog needing to fetch on its own.
 
           ref={diceRef} wires forwardRef so the command bar in RollLog can call
-          diceRef.current.rollFromNotation(notationStr). onLogOpen moves the
-          log toggle into the tray rail itself. */}
+          diceRef.current.rollFromNotation(notationStr). showNote/withUndo
+          come from the page's one note, so a macro delete can be undone. */}
       <DiceTray
         ref={diceRef}
         open={diceOpen}
         onClose={() => setDiceOpen(false)}
         sheetId={char.sheetId}
         characterId={id}
-        diceScale={user?.diceScale ?? 3}   // ← add this
+        diceScale={user?.diceScale ?? 3}
         onAvailabilityChange={setDiceAvailable}
         onRollLogged={setRolls}
-        onLogOpen={() => setLogOpen(true)}
+        showNote={showNote}
+        withUndo={withUndo}
       />
 
       <RollLog
@@ -310,8 +260,11 @@ export default function CharacterSheet({ user }) {
           characterId={id}
           characterName={char.info?.name}
           onClose={() => setFilesOpen(false)}
+          showNote={showNote}
+          withUndo={withUndo}
         />
       )}
+      {noteEl}
     </div>
   );
 }
