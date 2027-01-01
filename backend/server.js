@@ -24,7 +24,7 @@ const {
   CAMPAIGN_STATUSES, CAMPAIGN_TEXT_FIELDS, serializeCampaignForRole,
   SESSION_SCENE_FIELDS, SESSION_RECORD_FIELDS, SESSION_VISIBILITY,
   DEFAULT_SESSION_VISIBILITY, serializeSessionForRole, serializeSessionsForRole,
-  sessionStatsForRole,
+  sessionStatsForRole, canSeeSession,
 } = require('./loreAccess');
 const calendarMath = require('./calendarMath');
 const createFileSessionStore = require('./sessionStore');

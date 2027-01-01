@@ -25,9 +25,14 @@ import { api, worldApi } from '../../api';
 import { remarkKeep, splitLinkNamespace } from '../fog';
 import { formatDate, diffDays, compareDates, calMonths, calEras, calWeekdays, weekdayOf } from '../calendarMath';
 import WorldSettingsModal from './WorldSettingsModal';
+import ActionMenu from './ActionMenu';
+import Dialog from './Dialog';
 import {
   MapPinIcon, UserIcon, FlagIcon, StarIcon, CalendarIcon, BuildingIcon,
-  FileIcon, EyeOffIcon, ClockIcon, ChevronLeftIcon, PlusIcon, MenuIcon, HomeIcon,
+  FileIcon, EyeOffIcon, ClockIcon, ChevronLeftIcon, PlusIcon, HomeIcon,
+  ChevronRightIcon, ChevronDownIcon, XIcon, CopyIcon, InfoIcon, TrashIcon, PencilIcon,
+  EyeIcon, BoldIcon, ItalicIcon, HeadingIcon, ListIcon, LinkIcon, ImageIcon, WikiLinkIcon,
+  ArrowUpIcon, ArrowDownIcon,
   SearchIcon, GearIcon, SkullIcon, SwordsIcon, BoxIcon, DiceIcon, LogIcon,
   BestiaryIcon, SkillIcon, HindrancesIcon, PowersIcon, ArmorIcon,
   FactionsIcon, LocationIcon, DeitiesIcon, PlanesIcon, LightningIcon, FlameIcon,
@@ -37,23 +42,8 @@ import {
   DomainIcon, HouseRulesIcon,
 } from './Icons';
 
-// ---- shared style atoms (local, mirroring Worlds.jsx / CharacterList) --------
-const inputStyle = {
-  width: '100%', background: 'var(--bg-input)', border: '1px solid var(--border)',
-  borderRadius: '2px', padding: '0.4rem 0.6rem', color: 'var(--text-primary)',
-  fontFamily: 'var(--font-body)', fontSize: '0.95rem', outline: 'none',
-};
-const labelStyle = {
-  fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)',
-  display: 'block', marginBottom: '0.25rem', letterSpacing: '0.05em',
-};
-const eyebrow = {
-  fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)',
-  letterSpacing: '0.15em', textTransform: 'uppercase',
-};
-// Denser action button (§4.10) — smaller padding/type than the default btn-*,
-// but a ~30px min height so it stays a comfortable touch target.
-const denseBtn = { padding: '0.25rem 0.6rem', fontSize: '0.78rem', minHeight: 30 };
+// Styling lives in index.css under "World page" (the .ck-w-* classes), so the
+// page follows the active theme and the ux-playbook rules in one place.
 
 const humanSize = (n) =>
   n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -167,8 +157,8 @@ function CatIcon({ name, ...props }) {
 // There is deliberately no per-entry tiering: fog provides intra-entry secrecy, so
 // a GM can share an entry freely and still hide the parts that matter.
 const VIS = {
-  hidden: { label: 'Hidden', color: 'var(--neutral)'  },
-  shared: { label: 'Shared', color: 'var(--positive)' },
+  hidden: { label: 'GMs only' },
+  shared: { label: 'Players too' },
 };
 const VIS_ORDER = ['hidden', 'shared'];
 
@@ -178,14 +168,14 @@ const VIS_ORDER = ['hidden', 'shared'];
 // template's own prompt text, shown as a placeholder so the form teaches the
 // method on first use. Rendered identically in the form and the read view.
 const SESSION_SCENE_FIELDS_UI = [
-  ['gmNote',        'GM Note',                 'Big, juicy fact for the GM only — motives, or world events influencing the scene.'],
-  ['cinematic',      'Scene Cinematic',        'What does the establishing shot look, sound, smell, feel like?'],
+  ['gmNote',        'GM note',                 'Big, juicy fact for the GM only — motives, or world events influencing the scene.'],
+  ['cinematic',      'Scene cinematic',        'What does the establishing shot look, sound, smell, feel like?'],
   ['location',       'Location',               'Where is it? A few short facts — use the senses.'],
-  ['whoThere',       "Who's There",            'NPCs? Monsters? A few facts each, and what MOTIVATES them — essential for improv.'],
-  ['moveItForward',  'Move It Forward',        'Hazards, the pressure/threat, a doom clock — how it raises the stakes into the next scene.'],
+  ['whoThere',       "Who's there",            'NPCs? Monsters? A few facts each, and what motivates them. Essential for improv.'],
+  ['moveItForward',  'Move it forward',        'Hazards, the pressure/threat, a doom clock — how it raises the stakes into the next scene.'],
   ['dialog',         'Dialog',                 "Essential lines only — don't overcook it. A couple of short one-liners."],
-  ['skillChecks',    'Potential Checks',       'Environmental hazards? Charm/persuade? Perception/notice?'],
-  ['bigClue',        'Big Clue to Reveal',     'Knowledge to move the plot along — without revealing everything. No roll required.'],
+  ['skillChecks',    'Possible checks',        'Environmental hazards? Charm/persuade? Perception/notice?'],
+  ['bigClue',        'Big clue to reveal',     'Knowledge to move the plot along — without revealing everything. No roll required.'],
 ];
 const emptyScene = () => ({
   name: '', gmNote: '', cinematic: '', location: '', whoThere: '',
@@ -200,23 +190,50 @@ const emptySessionDraft = () => ({
 // Shown under the picker. "Shared" alone doesn't tell a GM that fog still protects
 // them, which is the thing that makes sharing safe to do freely.
 const VIS_HINT = {
-  hidden: 'GMs only. Players cannot see this entry, or that it exists.',
-  shared: 'Visible to every member. ||fog|| spans are still stripped for non-GMs.',
+  hidden: "Players can't see this, or that it exists.",
+  shared: 'Every member can read it. Text inside || || stays GM only.',
 };
 
+// Who can read it, in words: "GMs only" or "Players can read".
 function VisibilityPill({ value }) {
-  const v = VIS[value] || VIS.hidden;
+  const hidden = value !== 'shared';
   return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: '0.3rem',
-      fontFamily: 'var(--font-mono)', fontSize: '0.6rem', letterSpacing: '0.08em',
-      textTransform: 'uppercase', color: v.color,
-      border: `1px solid ${v.color}`, borderRadius: '999px', padding: '0.15rem 0.5rem',
-      whiteSpace: 'nowrap',
-    }}>
-      {value === 'hidden' && <EyeOffIcon size={11} />}
-      {v.label}
+    <span className="ck-badge" title={VIS_HINT[hidden ? 'hidden' : 'shared']}>
+      {hidden ? <EyeOffIcon size={13} /> : <EyeIcon size={13} />}
+      {hidden ? 'GMs only' : 'Players can read'}
     </span>
+  );
+}
+
+// "GMs only / Players too" switch, used by the entry and session forms.
+function VisibilitySwitch({ value, onChange }) {
+  return (
+    <div><span className="ck-seg" role="group" aria-label="Who can read it">
+      {VIS_ORDER.map(v => (
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}>{VIS[v].label}</button>
+      ))}
+    </span></div>
+  );
+}
+
+// One attached file: thumbnail or file glyph, name (opens it), size, and an
+// optional remove button. `extra` slots a control before remove (session
+// files carry their own "who can see it" switch).
+function FileRow({ a, onRemove, extra }) {
+  return (
+    <div className="ck-w-file">
+      {a.isImage ? <img src={a.url} alt="" /> : <span className="ic"><FileIcon size={17} /></span>}
+      <div className="tx">
+        <a href={a.url} target="_blank" rel="noopener noreferrer">{a.name}</a>
+        <div className="sz">{humanSize(a.size || 0)}</div>
+      </div>
+      {extra}
+      {onRemove && (
+        <button type="button" className="ck-icon-btn" aria-label={`Remove ${a.name}`} title="Remove" onClick={onRemove}>
+          <TrashIcon size={15} />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -225,20 +242,7 @@ function VisibilityPill({ value }) {
 // server-side stripFog() hook (fog.js) removes these entirely before a body ever
 // reaches a read-tier player; that enforcement is a later step.
 function FogChip({ children }) {
-  return (
-    <span style={{
-      display: 'inline', background: 'var(--accent-glow)',
-      border: '1px dashed var(--accent)', borderRadius: '3px',
-      padding: '0 0.3rem', margin: '0 0.1rem',
-    }}>
-      <span style={{
-        fontFamily: 'var(--font-mono)', fontSize: '0.55rem', color: 'var(--accent)',
-        letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: '0.35rem',
-        verticalAlign: 'middle',
-      }}>GM only</span>
-      <span style={{ color: 'var(--text-accent)' }}>{children}</span>
-    </span>
-  );
+  return <span className="ck-w-fog"><span className="k">GM only</span>{children}</span>;
 }
 
 // Inline-image layout is encoded in the markdown TITLE slot — `![alt](url "medium
@@ -277,7 +281,7 @@ function InlineImage({ src, alt, title, node, onEdit }) {
   const appOrigin = typeof src === 'string' && src.startsWith('/') && !src.startsWith('//');
   if (!appOrigin) {
     return (
-      <span title="Only images uploaded to this entry are shown"
+      <span title="Only images uploaded to this world are shown"
         style={{ color: 'var(--text-dim)', textDecoration: 'underline dotted' }}>
         {alt || 'image'}
       </span>
@@ -299,10 +303,10 @@ function InlineImage({ src, alt, title, node, onEdit }) {
     onEdit(node.position, alt || '', src, buildImgDirective(nextSize, nextAlign));
 
   const pill = (activeOn) => ({
-    cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.55rem', lineHeight: 1,
-    padding: '0.2rem 0.3rem', border: '1px solid var(--border)', borderRadius: '2px',
-    background: activeOn ? 'var(--accent)' : 'var(--bg-input)',
-    color: activeOn ? 'var(--bg-deep)' : 'var(--text-secondary)',
+    cursor: 'pointer', fontSize: '0.75rem', lineHeight: 1, minWidth: 26, height: 24,
+    padding: '0 0.4rem', borderRadius: '6px',
+    background: activeOn ? 'var(--bg-raised)' : 'transparent',
+    color: activeOn ? 'var(--text-primary)' : 'var(--text-secondary)',
   });
 
   return (
@@ -316,8 +320,8 @@ function InlineImage({ src, alt, title, node, onEdit }) {
         <span onClick={e => e.stopPropagation()} style={{
           position: 'absolute', top: '0.3rem', left: '0.3rem', right: '0.3rem',
           display: 'flex', flexWrap: 'wrap', gap: '0.25rem', alignItems: 'center',
-          padding: '0.25rem', borderRadius: '2px',
-          background: 'color-mix(in srgb, var(--bg-deep) 82%, transparent)',
+          padding: '0.2rem', borderRadius: '8px',
+          background: 'color-mix(in srgb, var(--bg-deep) 88%, transparent)',
         }}>
           {IMG_SIZES.map(s => (
             <button key={s} type="button" title={`Size: ${s}`} style={pill(s === size)}
@@ -377,18 +381,12 @@ function LoreMarkdown({ text, resolve, onLink, onEditImage, allowExternal, srcMa
       const target = resolve ? resolve(name) : null;
       if (target && onLink) {
         return (
-          <span role="link" onClick={() => onLink(target)} style={{
-            color: 'var(--text-accent)', textDecoration: 'underline',
-            textDecorationColor: 'var(--accent)', cursor: 'pointer',
-          }}>{children}</span>
+          <span role="link" tabIndex={0} className="ck-w-link" onClick={() => onLink(target)}
+            onKeyDown={e => { if (e.key === 'Enter') onLink(target); }}>{children}</span>
         );
       }
       // broken / unresolvable link — visible so a dangling reference is obvious.
-      return (
-        <span title={`No entry named "${name}"`} style={{
-          color: 'var(--text-dim)', textDecoration: 'underline dotted',
-        }}>{children}</span>
-      );
+      return <span className="ck-w-link broken" title={`No entry called "${name}" yet`}>{children}</span>;
     },
     // Ordinary markdown links. OFF-ORIGIN links obey the admin "Allow external
     // links" policy (same as sheets): when it's off, an external link is
@@ -401,8 +399,7 @@ function LoreMarkdown({ text, resolve, onLink, onEditImage, allowExternal, srcMa
         return <span style={{ color: 'var(--text-primary)' }}>{children}</span>;
       }
       return (
-        <a href={href} {...(external ? { target: '_blank', rel: 'noopener noreferrer nofollow' } : {})}
-          style={{ color: 'var(--text-accent)' }}>{children}</a>
+        <a href={href} className="ck-w-link" {...(external ? { target: '_blank', rel: 'noopener noreferrer nofollow' } : {})}>{children}</a>
       );
     },
     // Inline images: app-origin only, with size + left/center/right controls when
@@ -447,7 +444,7 @@ function activeWikiToken(text, caret) {
 // name inserts it and the closing `]]`, then drops the caret past the link.
 // Keyboard: ↑/↓ move, Enter/Tab accept, Esc dismiss. Suggestions come from the
 // world's entry names (resolution is by name, so that's exactly the valid set).
-function WikiTextarea({ value, onChange, names, style, rows, onUploadImage, allowExternalLink, allowFog = true }) {
+function WikiTextarea({ value, onChange, names, rows, onUploadImage, allowExternalLink, allowFog = true, placeholder, id }) {
   const ref = useRef(null);
   const imgRef = useRef(null);
   const [uploading, setUploading] = useState(false);
@@ -565,85 +562,58 @@ function WikiTextarea({ value, onChange, names, style, rows, onUploadImage, allo
     }
   };
 
-  const barBtn = {
-    cursor: 'pointer', background: 'var(--bg-input)', border: '1px solid var(--border)',
-    borderRadius: '2px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)',
-    fontSize: '0.7rem', padding: '0.2rem 0.45rem', lineHeight: 1, minWidth: '1.8rem',
-  };
+  // Icon buttons; onMouseDown keeps focus (and the selection) in the text box.
   const Btn = ({ onClick, title, children, disabled }) => (
-    <button type="button" title={title} disabled={disabled} onMouseDown={e => e.preventDefault()}
-      onClick={onClick} style={{ ...barBtn, opacity: disabled ? 0.5 : 1 }}>{children}</button>
+    <button type="button" title={title} aria-label={title} disabled={disabled}
+      onMouseDown={e => e.preventDefault()} onClick={onClick}>{children}</button>
   );
 
   return (
-    <div style={{ position: 'relative' }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', marginBottom: '0.35rem' }}>
-        <Btn title="Bold"        onClick={() => surround('**', '**', 'bold')}>B</Btn>
-        <Btn title="Italic"      onClick={() => surround('*', '*', 'italic')}>I</Btn>
-        <Btn title="Heading"     onClick={() => prefixLine('## ')}>H</Btn>
-        <Btn title="List item"   onClick={() => prefixLine('- ')}>•</Btn>
+    <div className="ck-w-text">
+      <div className="ck-w-tools" role="toolbar" aria-label="Formatting">
+        <Btn title="Bold"      onClick={() => surround('**', '**', 'bold')}><BoldIcon size={16} /></Btn>
+        <Btn title="Italic"    onClick={() => surround('*', '*', 'italic')}><ItalicIcon size={16} /></Btn>
+        <Btn title="Heading"   onClick={() => prefixLine('## ')}><HeadingIcon size={16} /></Btn>
+        <Btn title="List"      onClick={() => prefixLine('- ')}><ListIcon size={16} /></Btn>
+        <span className="sep" />
+        <Btn title="Link to an entry" onClick={() => surround('[[', ']]', '')}><WikiLinkIcon size={16} /></Btn>
+        {allowFog && <Btn title="GM only text" onClick={() => surround('||', '||', 'hidden text')}><EyeOffIcon size={16} /></Btn>}
         {allowExternalLink && (
-          <Btn title="Link" onClick={() => surround('[', '](https://)', 'text')}>↗</Btn>
+          <Btn title="Web link" onClick={() => surround('[', '](https://)', 'text')}><LinkIcon size={16} /></Btn>
         )}
-        {allowFog && <Btn title="GM-only fog" onClick={() => surround('||', '||', 'hidden text')}>||</Btn>}
-        <Btn title="Wiki link (type to search entries)" onClick={() => surround('[[', ']]', '')}>[[ ]]</Btn>
         {onUploadImage && (
           <>
             <input ref={imgRef} type="file" accept="image/*" onChange={pickImage} style={{ display: 'none' }} />
-            <Btn title="Insert image (uploads to this entry)" disabled={uploading}
-              onClick={() => imgRef.current && imgRef.current.click()}>
-              {uploading ? '…' : 'IMG'}
-            </Btn>
+            <Btn title={uploading ? 'Uploading…' : 'Add image'} disabled={uploading}
+              onClick={() => imgRef.current && imgRef.current.click()}><ImageIcon size={16} /></Btn>
           </>
         )}
       </div>
-      <textarea ref={ref} rows={rows} value={value} style={style}
+      <textarea ref={ref} id={id} rows={rows} value={value} placeholder={placeholder}
         onChange={e => { onChange(e.target.value); recompute(e.target.value, e.target.selectionStart); }}
         onKeyDown={onKeyDown}
         onClick={e => recompute(value, e.target.selectionStart)}
         onKeyUp={e => { if (!NAV.includes(e.key)) recompute(value, e.target.selectionStart); }}
         onBlur={() => setTimeout(() => setMenu(null), 120)} />
       {menu && (
-        <div style={{
-          position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 5, marginTop: '2px',
-          background: 'var(--bg-raised)', border: '1px solid var(--accent)', borderRadius: '2px',
-          maxHeight: 220, overflowY: 'auto', boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
-        }}>
-          <div style={{ ...eyebrow, padding: '0.35rem 0.6rem' }}>
-            Link to…  <span style={{ textTransform: 'none', letterSpacing: 0 }}>↑↓ Enter · Esc</span>
-          </div>
+        <div className="ck-w-suggest" role="listbox" aria-label="Link to an entry">
+          <div className="hd">Link to an entry. Arrow keys and Enter to pick, Esc to close.</div>
           {menu.items.map((n, i) => {
             // A `sys:` prefix means the stamped system tier. Labelling it keeps
             // the two namespaces distinguishable in one list, and shows the
             // prefix is part of the link rather than part of the name.
             const isSys = n.toLowerCase().startsWith('sys:');
             return (
-              <button key={n} type="button"
+              <button key={n} type="button" role="option" aria-selected={i === menu.index}
                 onMouseDown={e => { e.preventDefault(); accept(n); }}
-                onMouseEnter={() => setMenu(m => ({ ...m, index: i }))}
-                style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
-                  width: '100%', textAlign: 'left', cursor: 'pointer',
-                  padding: '0.4rem 0.6rem', border: 'none',
-                  background: i === menu.index ? 'var(--bg-input)' : 'transparent',
-                  color: 'var(--text-primary)', fontFamily: 'var(--font-body)', fontSize: '0.9rem',
-                }}>
-                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {isSys ? n.slice(4) : n}
-                </span>
-                <span style={{
-                  flex: '0 0 auto', fontFamily: 'var(--font-mono)', fontSize: '0.5rem',
-                  letterSpacing: '0.06em', textTransform: 'uppercase',
-                  color: 'var(--text-dim)', border: '1px solid var(--border)',
-                  borderRadius: '999px', padding: '0.05rem 0.35rem',
-                }}>{isSys ? 'System' : 'Lore'}</span>
+                onMouseEnter={() => setMenu(m => ({ ...m, index: i }))}>
+                <span>{isSys ? n.slice(4) : n}</span>
+                <span className="ck-w-chip">{isSys ? 'Rules' : 'Lore'}</span>
               </button>
             );
           })}
           {menu.total > menu.items.length && (
-            <div style={{ color: 'var(--text-dim)', fontSize: '0.7rem', padding: '0.35rem 0.6rem', borderTop: '1px solid var(--border)' }}>
-              +{menu.total - menu.items.length} more — keep typing to narrow
-            </div>
+            <div className="ft">{menu.total - menu.items.length} more. Keep typing to narrow it down.</div>
           )}
         </div>
       )}
@@ -658,19 +628,15 @@ function WikiTextarea({ value, onChange, names, style, rows, onUploadImage, allo
 // the structured { era, year, month, day } (1-based) the server validates, or null.
 function CalendarDateField({ calendar, value, onChange, off }) {
   if (!calendar) {
-    return (
-      <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', fontStyle: 'italic' }}>
-        This world's pack has no calendar, so a date can't be set.
-      </div>
-    );
+    return <div className="ck-w-hint">This world has no calendar, so a date can't be set.</div>;
   }
   // The GM turned dates off for this world (World settings → Calendar). Existing
   // values stay READABLE — turning the calendar off is a display choice, not a
   // delete — but there's nothing to set a new one against, so the editor goes.
   if (off) {
     return (
-      <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', fontStyle: 'italic' }}>
-        {value ? `${formatDate(calendar, value)} — ` : ''}dates are turned off for this world.
+      <div className="ck-w-hint">
+        {value ? `${formatDate(calendar, value)}. ` : ''}Dates are turned off for this world.
       </div>
     );
   }
@@ -695,25 +661,21 @@ function CalendarDateField({ calendar, value, onChange, off }) {
     onChange({ era: eras.length ? next.era : null, year: Math.trunc(Number(next.year)), month: mo, day: dy });
   };
 
-  const selStyle = { ...inputStyle, width: 'auto', flex: '0 0 auto' };
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4rem' }}>
-      <input type="number" placeholder="Year" value={has ? value.year : ''}
-        onChange={e => emit({ year: e.target.value })} style={{ ...inputStyle, width: 90 }} aria-label="Year" />
-      <select value={month} onChange={e => emit({ month: e.target.value })} style={selStyle} aria-label="Month">
+    <div className="ck-w-date">
+      <input type="number" placeholder="Year" value={has ? value.year : ''} className="ck-w-input"
+        onChange={e => emit({ year: e.target.value })} style={{ width: 96 }} aria-label="Year" />
+      <select value={month} onChange={e => emit({ month: e.target.value })} className="ck-w-input" aria-label="Month">
         {months.map((m, i) => <option key={i} value={i + 1}>{m.name}</option>)}
       </select>
-      <input type="number" min="1" max={maxDay} placeholder="Day" value={has ? value.day : ''}
-        onChange={e => emit({ day: e.target.value })} style={{ ...inputStyle, width: 70 }} aria-label="Day" />
+      <input type="number" min="1" max={maxDay} placeholder="Day" value={has ? value.day : ''} className="ck-w-input"
+        onChange={e => emit({ day: e.target.value })} style={{ width: 76 }} aria-label="Day" />
       {eras.length > 1 && (
-        <select value={value?.era ?? eras[0].id} onChange={e => emit({ era: e.target.value })} style={selStyle} aria-label="Era">
+        <select value={value?.era ?? eras[0].id} onChange={e => emit({ era: e.target.value })} className="ck-w-input" aria-label="Era">
           {eras.map(er => <option key={er.id} value={er.id}>{er.abbr || er.label || er.id}</option>)}
         </select>
       )}
-      {has && (
-        <button type="button" className="btn-ghost" style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
-          onClick={() => onChange(null)}>Clear</button>
-      )}
+      {has && <button type="button" className="ck-ghost" onClick={() => onChange(null)}>Clear</button>}
     </div>
   );
 }
@@ -775,6 +737,68 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   const [loading,    setLoading]    = useState(true);
   const [busy,       setBusy]       = useState(false);
 
+  // ── Bottom note + Undo (same plumbing as the character list) ─────────────
+  // Deletes happen 5 seconds late so Undo can simply not send them. One pending
+  // change at a time: starting another, leaving the page, or closing the tab
+  // sends the waiting one straight away, so a delete never silently fails.
+  const [note, setNote] = useState(null);   // { key, text, undo? }
+  const noteKey    = useRef(0);
+  const pendingRef = useRef(null);          // { commit, timer }
+  const showNote = useCallback((text, undo) => {
+    noteKey.current += 1;
+    setNote({ key: noteKey.current, text, undo });
+  }, []);
+  useEffect(() => {
+    if (!note) return undefined;
+    const t = setTimeout(() => setNote(n => (n && n.key === note.key ? null : n)),
+      note.undo ? 5000 : Math.max(2500, note.text.length * 60));
+    return () => clearTimeout(t);
+  }, [note]);
+  const flushPending = useCallback(() => {
+    const p = pendingRef.current;
+    if (!p) return;
+    pendingRef.current = null;
+    clearTimeout(p.timer);
+    p.commit();
+  }, []);
+  // apply() changes the screen now, revert() puts it back, commit() does the real
+  // delete and resolves true when the server agreed.
+  const withUndo = (text, { apply, revert, commit, failText = "Couldn't delete that. It's back." }) => {
+    flushPending();
+    apply();
+    const p = {
+      commit: async () => {
+        let ok = false;
+        try { ok = await commit(); } catch { ok = false; }
+        if (!ok) { revert(); showNote(failText); }
+      },
+    };
+    p.timer = setTimeout(() => { if (pendingRef.current === p) { pendingRef.current = null; p.commit(); } }, 5000);
+    pendingRef.current = p;
+    showNote(text, () => {
+      if (pendingRef.current !== p) return;
+      clearTimeout(p.timer);
+      pendingRef.current = null;
+      revert();
+    });
+  };
+  useEffect(() => {
+    window.addEventListener('pagehide', flushPending);
+    return () => { window.removeEventListener('pagehide', flushPending); flushPending(); };
+  }, [flushPending]);
+
+  // The top bar gets a hairline once the page scrolls under it.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // The Rules section of the side menu folds (a system can declare a dozen
+  // types); it opens by itself whenever a rules entry is showing.
+  const [rulesOpen, setRulesOpen] = useState(false);
+
   // Collapse-to-glyph search band (§4m) — same idiom as CharacterList's search:
   // a bare glyph until clicked, then the frame grows to full width and the input
   // fades in. `searchOpen` is the expanded/collapsed flag; the ref lets us focus
@@ -785,6 +809,7 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     setSearchOpen(true);
     setTimeout(() => searchInputRef.current?.focus(), 0);  // after the box paints
   };
+  const clearSearch = () => { setSearch(''); setSearchOpen(false); };
   // Collapse only when empty — an active query keeps the band open so clicking
   // away doesn't hide the results the GM is looking at (mirrors CharacterList).
   const collapseSearch = () => { if (!search.trim()) setSearchOpen(false); };
@@ -908,7 +933,10 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   // TOP of the stack) so the user always starts where the rail is, then drills in
   // categories → list → entry — never dropped mid-stack.
   const [isPhone, setIsPhone] = useState(() => window.matchMedia('(max-width: 640px)').matches);
-  const [pane, setPane]       = useState('home'); // 'home' | 'categories' | 'list' | 'entry'
+  // The phone opens on the world's index ('categories': everything in the world
+  // as rows, the welcome page first) and drills in from there. This replaced
+  // the old drawer behind a menu button (ux-playbook round, owner-approved).
+  const [pane, setPane]       = useState('categories'); // 'categories' | 'home' | 'list' | 'entry'
   const [drawerOpen, setDrawerOpen] = useState(false);
   const touch = useRef(null); // {x, y} of a touchstart, for swipe-back detection
 
@@ -1002,7 +1030,8 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   useEffect(() => { if (activeCat) loadEntries(activeCat, tier); }, [activeCat, tier, loadEntries]);
 
   // Refresh the asset store whenever the selected entry changes (id, not object).
-  useEffect(() => { loadAssets(active?.id); }, [active?.id, loadAssets]);
+  // Rules (system) entries have no file store, so don't ask for one.
+  useEffect(() => { loadAssets(active?.systemId ? null : active?.id); }, [active?.id, active?.systemId, loadAssets]);
 
   // Refresh a propose member's own suggestions when they open an entry. (Reads
   // world?.role directly rather than the derived canPropose, which is defined
@@ -1016,6 +1045,8 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   // bundle on the system tier. They are the SAME SHAPE by construction
   // (systemRef.js emits category-shaped types), which is what lets one list, one
   // reader and one form serve both trees instead of a parallel set.
+  useEffect(() => { if (tier === 'system') setRulesOpen(true); }, [tier]);
+
   const catDef = (tier === 'system'
     ? sysTypes.find(c => c.id === activeCat)
     : categories.find(c => c.id === activeCat)) || null;
@@ -1366,9 +1397,9 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     setSearch('');
     setViewMode('list');
     setDrawerOpen(false);
-    // The session picker + content are merged into one pane now (renderCampaignPane),
-    // so a phone jumps straight to 'entry' — there's no separate list step.
-    if (isPhone) setPane('entry');
+    // Desktop shows the campaign's sessions in the middle column and the overview
+    // on the right; a phone shows that list first and drills in.
+    if (isPhone) setPane('list');
   };
 
   // Select a session from the list (or `null` to fall back to the overview).
@@ -1433,7 +1464,7 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
         setActiveSession(list.find(x => x.id === res.id) || res);
         setSessionDraft(null);
       } else if (res?.error) {
-        window.alert(res.error);
+        showNote(res.error);
       }
     } catch { /* leave the draft open so the GM does not lose their text */ }
     finally { setSessionSaving(false); }
@@ -1441,14 +1472,21 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
 
   // Numbers are NOT re-packed after a delete (server comment) — a gap in the log
   // is honest about what happened, so the list simply drops the removed row.
-  const deleteSessionRow = async (s) => {
+  const deleteSessionRow = (s) => {
     if (!activeCampaign || !s) return;
-    if (!window.confirm(`Delete session #${s.number}? This can't be undone.`)) return;
-    const res = await api.deleteSession(activeCampaign, s.id);
-    if (res && res.ok) {
-      setSessions(list => list.filter(x => x.id !== s.id));
-      if (activeSession?.id === s.id) setActiveSession(null);
-    }
+    const camp = activeCampaign;
+    const wasOpen = activeSession?.id === s.id;
+    withUndo(`Deleted session ${s.number}`, {
+      apply: () => {
+        setSessions(list => list.filter(x => x.id !== s.id));
+        if (wasOpen) { setActiveSession(null); if (isPhone) setPane('list'); }
+      },
+      revert: () => {
+        setSessions(list => [...list, s].sort((a, b) => a.number - b.number));
+        if (wasOpen) { setActiveSession(s); if (isPhone) setPane('entry'); }
+      },
+      commit: async () => { const res = await api.deleteSession(camp, s.id); return !!(res && res.ok); },
+    });
   };
 
   // Load the selected session's attachments. Runs for every role — the server
@@ -1465,7 +1503,7 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     if (!activeCampaign || !activeSession) return;
     const res = await api.uploadSessionAsset(activeCampaign, activeSession.id, file, visibility);
     if (res && res.asset) setSessionAssets(res.assets);
-    else if (res && res.error) window.alert(res.error);
+    else if (res && res.error) showNote(res.error);
   };
 
   const toggleSessionAssetVisibility = async (a) => {
@@ -1475,11 +1513,14 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     if (res && res.assets) setSessionAssets(res.assets);
   };
 
-  const removeSessionAsset = async (key) => {
+  const removeSessionAsset = (a) => {
     if (!activeCampaign || !activeSession) return;
-    if (!window.confirm('Remove this file? This cannot be undone.')) return;
-    const res = await api.deleteSessionAsset(activeCampaign, activeSession.id, key);
-    if (res && Array.isArray(res.assets)) setSessionAssets(res.assets);
+    const camp = activeCampaign, sid = activeSession.id, before = sessionAssets;
+    withUndo(`Removed ${a.name}`, {
+      apply:  () => setSessionAssets(list => list.filter(x => x.key !== a.key)),
+      revert: () => setSessionAssets(before),
+      commit: async () => { const res = await api.deleteSessionAsset(camp, sid, a.key); return !!(res && Array.isArray(res.assets)); },
+    });
   };
 
   // Navigate to a lore entry from ANYWHERE a [[wiki link]] can appear — the lore
@@ -1526,11 +1567,14 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   // either.
   const popStack = () => {
     if (pane === 'entry') {
-      if (activeCampaign || calendarOpen) { setPane('categories'); return; }
-      setMode('read'); setPane('list');
+      if (calendarOpen) { setPane('categories'); return; }
+      if (activeCampaign) { setSessionDraft(null); setCampDraft(null); setPane('list'); return; }
+      if (mode === 'create') setMode('read');
+      else if (mode !== 'read') { setMode('read'); return; }   // leave a form, stay on the entry
+      setPane('list');
     }
-    else if (pane === 'list') setPane('categories');
-    else if (pane === 'categories') { setShowHome(true); setLandingMode('read'); setPane('home'); }
+    else if (pane === 'list' || pane === 'home') { setLandingMode('read'); setPane('categories'); }
+    else if (onBack) onBack();
   };
 
   // Swipe-back polish: a rightward horizontal swipe pops the stack, matching the
@@ -1547,10 +1591,7 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     const dx = t.clientX - touch.current.x;
     const dy = t.clientY - touch.current.y;
     touch.current = null;
-    if (dx > 70 && Math.abs(dx) > Math.abs(dy) * 1.8) {
-      if (drawerOpen) setDrawerOpen(false);
-      else popStack();
-    }
+    if (dx > 70 && Math.abs(dx) > Math.abs(dy) * 1.8 && pane !== 'categories') popStack();
   };
 
   const startCreate = () => {
@@ -1617,7 +1658,7 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
           setActive(res);
           setMode('read');
         } else if (res && res.error) {
-          window.alert(res.error);
+          showNote(res.error);
         }
       } else if (active) {
         const body = { name, fields: draft.fields, visibility: draft.visibility };
@@ -1629,7 +1670,7 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
           setActive(res);
           setMode('read');
         } else if (res && res.error) {
-          window.alert(res.error);
+          showNote(res.error);
         }
       }
     } finally {
@@ -1637,17 +1678,30 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     }
   };
 
-  const remove = async (entry) => {
-    if (!window.confirm(`Delete "${entry.name}"? This cannot be undone.`)) return;
-    const res = tier === 'system'
-      ? await api.deleteSysrefEntry(worldId, entry.id)
-      : await api.deleteLore(worldId, entry.id);
-    if (res && res.ok) {
-      await refreshTier();
-      setActive(null);
-      setMode('read');
-      if (isPhone) setPane('list');
-    }
+  // Deleting takes the entry off the screen at once and sends the delete 5
+  // seconds later, so Undo just puts it back (ux-playbook: Undo over confirm).
+  const remove = (entry) => {
+    const isSys = tier === 'system';
+    const setPool = isSys ? setAllSys : setAllEntries;
+    const listBefore = entries;
+    withUndo(`Deleted ${entry.name}`, {
+      apply: () => {
+        setEntries(es => es.filter(e => e.id !== entry.id));
+        setPool(es => es.filter(e => e.id !== entry.id));
+        setActive(null); setMode('read');
+        if (isPhone) setPane('list');
+      },
+      revert: () => {
+        setEntries(listBefore);
+        setPool(es => (es.some(e => e.id === entry.id) ? es : [...es, entry]));
+        setActive(entry);
+        if (isPhone) setPane('entry');
+      },
+      commit: async () => {
+        const res = isSys ? await api.deleteSysrefEntry(worldId, entry.id) : await api.deleteLore(worldId, entry.id);
+        return !!(res && res.ok);
+      },
+    });
   };
 
   // Upload an image via the editor's IMG button. Returns the stored asset so the
@@ -1658,7 +1712,7 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     if (!active) return null;
     const res = await api.uploadLoreAsset(worldId, active.id, file);
     if (res && res.asset) { setAssets(a => [...a, res.asset]); return res.asset; }
-    if (res && res.error) window.alert(res.error);
+    if (res && res.error) showNote(res.error);
     return null;
   };
 
@@ -1667,14 +1721,17 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     if (!active) return;
     const res = await api.uploadLoreAsset(worldId, active.id, file);
     if (res && res.asset) setAssets(a => [...a, res.asset]);
-    else if (res && res.error) window.alert(res.error);
+    else if (res && res.error) showNote(res.error);
   };
 
-  const removeAsset = async (key) => {
+  const removeAsset = (a) => {
     if (!active) return;
-    if (!window.confirm('Remove this file? Anything in the body that embeds it will show a broken image.')) return;
-    const res = await api.deleteLoreAsset(worldId, active.id, key);
-    if (res && Array.isArray(res.assets)) setAssets(res.assets);
+    const id = active.id, before = assets;
+    withUndo(`Removed ${a.name}`, {
+      apply:  () => setAssets(list => list.filter(x => x.key !== a.key)),
+      revert: () => setAssets(before),
+      commit: async () => { const res = await api.deleteLoreAsset(worldId, id, a.key); return !!(res && Array.isArray(res.assets)); },
+    });
   };
 
   // Apply a size/align change to ONE inline image, located by its source offsets
@@ -1712,16 +1769,18 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     setVersions(Array.isArray(res?.versions) ? res.versions : []);
   };
 
+  // No confirm: restoring saves the current text to history first, so the
+  // version you just replaced is one more Restore away.
   const restore = async (index) => {
     if (!historyFor) return;
-    if (!window.confirm('Restore this version? The current state is saved to history first, so this is undoable.')) return;
     const res = await api.restoreLore(worldId, historyFor.id, index);
     if (res && res.id) {
       await refreshTier();
       setActive(res);
       setHistoryFor(null);
       setMode('read');
-    }
+      showNote('Restored. The text it replaced is in Version history.');
+    } else if (res?.error) showNote(res.error);
   };
 
   // Apply a category rename/hide saved from the World Settings modal (§4.7b). The
@@ -1760,20 +1819,23 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   const uploadWorldImage = async (file) => {
     const res = await api.uploadWorldAsset(worldId, file);
     if (res && res.asset) { setWorldAssets(a => [...a, res.asset]); return res.asset; }
-    if (res && res.error) window.alert(res.error);
+    if (res && res.error) showNote(res.error);
     return null;
   };
 
   const uploadWorldFile = async (file) => {
     const res = await api.uploadWorldAsset(worldId, file);
     if (res && res.asset) setWorldAssets(a => [...a, res.asset]);
-    else if (res && res.error) window.alert(res.error);
+    else if (res && res.error) showNote(res.error);
   };
 
-  const removeWorldAsset = async (key) => {
-    if (!window.confirm('Remove this file? Anything in the landing that embeds it will show a broken image.')) return;
-    const res = await api.deleteWorldAsset(worldId, key);
-    if (res && Array.isArray(res.assets)) setWorldAssets(res.assets);
+  const removeWorldAsset = (a) => {
+    const before = worldAssets;
+    withUndo(`Removed ${a.name}`, {
+      apply:  () => setWorldAssets(list => list.filter(x => x.key !== a.key)),
+      revert: () => setWorldAssets(before),
+      commit: async () => { const res = await api.deleteWorldAsset(worldId, a.key); return !!(res && Array.isArray(res.assets)); },
+    });
   };
 
   const filtered = entries.filter(e =>
@@ -1785,380 +1847,230 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   const searching = !!search.trim();
 
   // ---- panel renderers -------------------------------------------------------
+  // Layout and look follow the ux-playbook round (mocks/world): plain rows, one
+  // quiet reader surface, sentence-case headings, Edit + a ⋯ menu per page, and
+  // Undo rather than confirm boxes. Classes live in index.css under "World page".
 
-  // Shared global-search result rows — used by the desktop list panel and, on
-  // phone, inline under the rail search box. Each row: entry name, the merged
-  // category-label chip (§4j renames show here), the subtitle/snippet, and the
-  // eye-off marker when the entry OR its category is hidden. Click → goToEntry
-  // (which switches category and, on phone, pushes to the entry pane).
-  // One row shape shared by all three result kinds: title + a type/category
-  // chip on the right of the title, an optional snippet line, an optional
-  // trailing glyph (hidden-eye for lore, none for campaign/session), and an
-  // `on` (currently-open) highlight. Kind-specific data maps into this in
-  // renderResultRows below.
-  const resultRow = ({ key, title, chip, snippet, on, hiddenTitle, onClick }) => (
-    <button key={key} type="button" onClick={onClick} style={{
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
-      textAlign: 'left', cursor: 'pointer', padding: '0.55rem 0.7rem', width: '100%',
-      background: 'var(--bg-raised)',
-      border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, borderRadius: '2px',
-      color: 'var(--text-primary)', fontFamily: 'var(--font-body)',
-    }}>
-      <span style={{ minWidth: 0, flex: '1 1 auto' }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
-          <span style={{ color: 'var(--text-accent)', fontSize: '1rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-            {title}
-          </span>
-          <span style={{
-            flex: '0 0 auto', fontFamily: 'var(--font-mono)', fontSize: '0.55rem',
-            letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-dim)',
-            border: '1px solid var(--border)', borderRadius: '999px', padding: '0.05rem 0.4rem',
-          }}>{chip}</span>
-        </span>
-        {snippet && (
-          <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {snippet}
-          </span>
+  // How many entries each category / rules type holds, for the side menu.
+  const loreCounts = useMemo(() => {
+    const m = new Map();
+    for (const e of allEntries) m.set(e.categoryId, (m.get(e.categoryId) || 0) + 1);
+    return m;
+  }, [allEntries]);
+  const sysCounts = useMemo(() => {
+    const m = new Map();
+    for (const e of allSys) m.set(e.categoryId, (m.get(e.categoryId) || 0) + 1);
+    return m;
+  }, [allSys]);
+
+  // Desktop: opening a category shows its first entry rather than an empty
+  // reader. (Phone shows the list first, so it's left alone there.)
+  useEffect(() => {
+    if (isPhone || active || mode !== 'read' || showHome || calendarOpen || activeCampaign || !activeCat) return;
+    const first = entries.find(e => e.categoryId === activeCat);
+    if (first) setActive(first);
+  }, [isPhone, active, mode, showHome, calendarOpen, activeCampaign, activeCat, entries]);
+
+  // ── Esc closes a form, but only when nothing in it changed. A half-written
+  // session prep is too much to lose to a stray key; Cancel is there for that.
+  const formBase = useRef({});
+  useEffect(() => { formBase.current.entry = mode === 'read' ? null : JSON.stringify(draft); }, [mode, active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { formBase.current.camp = campDraft ? JSON.stringify(campDraft) : null; }, [!!campDraft]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { formBase.current.sess = sessionDraft ? JSON.stringify(sessionDraft) : null; }, [!!sessionDraft, sessionDraft?._id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cancelEntryForm = () => { setMode('read'); if (!active && isPhone) setPane('list'); };
+  const escRef = useRef(null);
+  escRef.current = (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || settingsOpen || historyFor) return;
+    const same = (base, now) => base === JSON.stringify(now);
+    const keep = () => showNote('You have changes here. Use Cancel to drop them.');
+    if (activeCampaign && sessionDraft) return same(formBase.current.sess, sessionDraft) ? setSessionDraft(null) : keep();
+    if (activeCampaign && campDraft) return same(formBase.current.camp, campDraft) ? setCampDraft(null) : keep();
+    if (showHome && landingMode === 'edit') return landingDraft === (world?.landing || '') ? setLandingMode('read') : keep();
+    if (mode !== 'read') return same(formBase.current.entry, draft) ? cancelEntryForm() : keep();
+    if (search || searchOpen) clearSearch();
+  };
+  useEffect(() => {
+    const onKey = (e) => escRef.current?.(e);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const realDate = (iso) => {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso || '';
+    return new Date(`${iso.slice(0, 10)}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const sessionWhen = (s) => [s.date ? realDate(s.date) : null,
+    s.inWorldDate && calendar ? formatDate(calendar, s.inWorldDate) : null].filter(Boolean).join(', ');
+  const fogHint = (
+    <div className="ck-w-hint">Wrap text in <code>||…||</code> to keep it GM only. Type <code>[[</code> to link an entry.</div>
+  );
+  const pageHead = (title, sub, actions) => (
+    <div className="ck-w-head">
+      <div className="tt"><h2>{title}</h2>{sub && <div className="sub">{sub}</div>}</div>
+      {actions && <div className="ck-w-acts">{actions}</div>}
+    </div>
+  );
+  const editBtn = (onClick, label = 'Edit') => (
+    <button type="button" className="ck-ghost" onClick={onClick}><PencilIcon size={15} />{label}</button>
+  );
+  const formFoot = (onCancel, onSave, { saving, disabled, label = 'Save', savingLabel = 'Saving…' } = {}) => (
+    <div className="ck-w-foot">
+      <button type="button" className="ck-ghost" onClick={onCancel} disabled={saving}>Cancel</button>
+      <button type="button" className="ck-primary" onClick={onSave} disabled={saving || disabled}>{saving ? savingLabel : label}</button>
+    </div>
+  );
+  const eyeMark = (title = 'GMs only') => <span className="ey" title={title}><EyeOffIcon size={16} /></span>;
+  // After picking a search result on a phone, the results give way to the page.
+  const afterPick = () => { if (isPhone) clearSearch(); };
+
+  // Global search results — lore and rules entries, campaigns, sessions.
+  const renderResultRows = () => (
+    <div className="ck-w-rows">
+      {searchResults.rows.length === 0 && <div className="ck-quiet">Nothing matches “{search.trim()}”.</div>}
+      {searchResults.rows.map(row => {
+        if (row.kind === 'entry') {
+          const e = row.entry, cat = defForEntry(e);
+          const hidden = e.visibility === 'hidden' || !!cat?.hidden;
+          return (
+            <button key={row.key} type="button" className="ck-w-row" aria-current={active?.id === e.id ? 'true' : undefined}
+              onClick={() => { goToEntry(e); afterPick(); }}>
+              <span className="tx">
+                <span className="nm"><span>{e.name}</span><span className="ck-w-chip">{cat?.label || e.categoryId}</span></span>
+                {row.snippet && <span className="sb">{row.snippet}</span>}
+              </span>
+              {hidden && eyeMark(cat?.hidden ? 'In a hidden category' : 'GMs only')}
+            </button>
+          );
+        }
+        if (row.kind === 'campaign') {
+          return (
+            <button key={row.key} type="button" className="ck-w-row"
+              aria-current={activeCampaign === row.campaignId && !activeSession ? 'true' : undefined}
+              onClick={() => { goToCampaignResult(row.campaignId); afterPick(); }}>
+              <span className="tx">
+                <span className="nm"><span>{row.name}</span><span className="ck-w-chip">Campaign</span></span>
+                {row.snippet && <span className="sb">{row.snippet}</span>}
+              </span>
+            </button>
+          );
+        }
+        const s = row.session;
+        return (
+          <button key={row.key} type="button" className="ck-w-row"
+            aria-current={activeCampaign === row.campaignId && activeSession?.id === s.id ? 'true' : undefined}
+            onClick={() => { goToSessionResult(row.campaignId, s); afterPick(); }}>
+            <span className="tx">
+              <span className="nm"><span>{s.title || `Session ${s.number}`}</span><span className="ck-w-chip">Session {s.number}</span></span>
+              <span className="sb">{row.snippet || row.campaignName}</span>
+            </span>
+          </button>
+        );
+      })}
+      {searchResults.truncated && <div className="ck-quiet">Showing the first 50. Add a word to narrow it down.</div>}
+    </div>
+  );
+
+  // The side menu: Home and Calendar, then Lore, Campaigns and Rules. On a
+  // phone the same rows are the world's index page, each with a › to say it opens.
+  const railItem = ({ key, label, icon, on, n, onClick, dim }) => (
+    <button key={key} type="button" className={`ck-w-item${dim ? ' dim' : ''}`}
+      aria-current={on && !isPhone ? 'true' : undefined} onClick={onClick}>
+      {icon}<span className="lb">{label}</span>
+      {n ? <span className="n">{n}</span> : null}
+      {isPhone && <span className="go"><ChevronRightIcon size={16} /></span>}
+    </button>
+  );
+  const inLore = !showHome && !calendarOpen && !activeCampaign;
+  const renderRail = () => {
+    const visibleCamps = campaigns.filter(c => showArchivedCamps || c.status !== 'archived');
+    const archivedN = campaigns.filter(c => c.status === 'archived').length;
+    return (
+      <nav className="ck-w-rail" aria-label="World">
+        {railItem({ key: 'home', label: isPhone ? 'Welcome page' : 'Home', icon: <HomeIcon size={17} />,
+          on: showHome && !activeCampaign && !calendarOpen, onClick: selectHome })}
+        {calendar && !calHidden && railItem({ key: 'cal', label: 'Calendar', icon: <CalendarIcon size={17} />,
+          on: calendarOpen, onClick: selectCalendar })}
+
+        <div className="ck-w-sec">Lore</div>
+        {categories.filter(c => !c.hidden).map(c => railItem({
+          key: c.id, label: c.label, icon: <CatIcon name={c.icon} size={17} />, n: loreCounts.get(c.id),
+          on: inLore && tier === 'lore' && c.id === activeCat, onClick: () => selectCategory(c.id),
+        }))}
+
+        {/* Campaigns — a PEER of the whole lore tree, not a lore category.
+            Campaigns have children (sessions), live in campaigns.json rather
+            than the pack, and are cross-user relational. */}
+        {campaigns.length > 0 && (
+          <>
+            <div className="ck-w-sec">Campaigns</div>
+            {visibleCamps.map(c => railItem({
+              key: `camp-${c.id}`, label: c.name, icon: <CatIcon name="flag" size={17} />, dim: c.status === 'archived',
+              on: c.id === activeCampaign, onClick: () => selectCampaign(c.id),
+            }))}
+            {archivedN > 0 && (
+              <button type="button" className="ck-w-more" onClick={() => setShowArchivedCamps(v => !v)}>
+                {showArchivedCamps ? 'Hide archived' : `Show archived (${archivedN})`}
+              </button>
+            )}
+          </>
         )}
+
+        {/* Rules (Wave C's system reference). Only when the world is stamped
+            with a system whose bundle declares types; folds, since a system can
+            declare a dozen. */}
+        {sysTypes.length > 0 && (
+          <>
+            <button type="button" className="ck-w-sec" aria-expanded={rulesOpen} onClick={() => setRulesOpen(v => !v)}>
+              <span className="ck-chev"><ChevronDownIcon size={15} /></span>Rules
+            </button>
+            {rulesOpen && sysTypes.map(t => railItem({
+              key: `sys-${t.id}`, label: t.label, icon: <CatIcon name={t.icon} size={17} />, n: sysCounts.get(t.id),
+              on: inLore && tier === 'system' && t.id === activeCat, onClick: () => selectCategory(t.id, 'system'),
+            }))}
+          </>
+        )}
+      </nav>
+    );
+  };
+
+  const entryRow = (e, when) => (
+    <button key={e.id} type="button" className="ck-w-row" onClick={() => openEntry(e)}
+      aria-current={active?.id === e.id && mode !== 'create' ? 'true' : undefined}>
+      <span className="tx">
+        {when && <span className="when">{when}</span>}
+        <span className="nm"><span>{e.name}</span></span>
+        {e.fields?.subtitle && <span className="sb">{e.fields.subtitle}</span>}
       </span>
-      {hiddenTitle && (
-        <span style={{ color: 'var(--text-dim)', flex: '0 0 auto' }} title={hiddenTitle}>
-          <EyeOffIcon size={15} />
-        </span>
-      )}
+      {e.visibility === 'hidden' && eyeMark()}
     </button>
   );
 
-  const renderResultRows = () => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', overflowY: 'auto', flex: '1 1 auto', minHeight: 0 }}>
-      {searchResults.rows.length === 0 && (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', padding: '1rem 0', textAlign: 'center' }}>
-          No matches for “{search.trim()}”.
-        </div>
-      )}
-      {searchResults.rows.map(row => {
-        if (row.kind === 'entry') {
-          const e   = row.entry;
-          const cat = defForEntry(e);
-          return resultRow({
-            key: row.key, title: e.name, chip: cat?.label || e.categoryId, snippet: row.snippet,
-            on: active && active.id === e.id,
-            hiddenTitle: (e.visibility === 'hidden' || !!cat?.hidden)
-              ? (cat?.hidden ? 'In a hidden category' : 'Hidden from players') : null,
-            onClick: () => { goToEntry(e); setDrawerOpen(false); },
-          });
-        }
-        if (row.kind === 'campaign') {
-          return resultRow({
-            key: row.key, title: row.name, chip: 'Campaign', snippet: row.snippet,
-            on: activeCampaign === row.campaignId && !activeSession,
-            onClick: () => { goToCampaignResult(row.campaignId); setDrawerOpen(false); },
-          });
-        }
-        // row.kind === 'session'
-        return resultRow({
-          key: row.key, title: `${row.campaignName} · #${row.session.number}${row.session.title ? ` ${row.session.title}` : ''}`,
-          chip: 'Session', snippet: row.snippet,
-          on: activeCampaign === row.campaignId && activeSession?.id === row.session.id,
-          onClick: () => { goToSessionResult(row.campaignId, row.session); setDrawerOpen(false); },
-        });
-      })}
-      {searchResults.truncated && (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem', padding: '0.5rem 0', textAlign: 'center' }}>
-          Showing the first 50 — refine your search.
-        </div>
-      )}
-    </div>
-  );
-
-  const renderRail = () => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-      <div>
-        <div style={eyebrow}>World</div>
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: '1.25rem', color: 'var(--text-accent)', letterSpacing: '0.03em', lineHeight: 1.2 }}>
-          {world ? world.name : '…'}
-        </div>
-      </div>
-      {/* World-global search (§4l), compacted to the collapse-to-glyph band (§4m)
-          so it reads as one search idiom with the character list. It stays at the
-          TOP of the rail — world-wide, matching name/subtitle/any field across
-          EVERY category. On desktop, results fill the list panel (renderList); on
-          phone this is the categories pane, so results show inline just below (the
-          `isPhone && searching` branch). Tokens/timings are copied verbatim from
-          CharacterList's band so the two feel identical. */}
-      {/* Search band + (owner-only) settings gear (§4.10). Both live on the RIGHT
-          of this row: the gear is rightmost, the collapse-to-glyph search sits
-          immediately to its left, and both glyphs are the same size. Opening the
-          search grows the band LEFTWARD to full width, sweeping over the gear
-          (which fades via the band's 140ms token) and coming back on collapse.
-          The gear opens the same WorldSettingsModal the rail item used to; it's
-          chrome only — the settings routes are already owner-gated. */}
-      <div style={{ position: 'relative', height: 30 }}>
-        {isOwner && (
-          <button type="button" aria-label="World settings" title="World settings"
-            onClick={() => openSettings('general')}
-            tabIndex={searchOpen ? -1 : 0}
-            style={{
-              position: 'absolute', right: 0, top: 0, width: 30, height: 30, zIndex: 1,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)',
-              opacity: searchOpen ? 0 : 1, pointerEvents: searchOpen ? 'none' : 'auto',
-              transition: 'opacity 140ms ease',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-accent)'; }}
-            onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-primary)'; }}>
-            <GearIcon size={17} style={{ display: 'block', flexShrink: 0, minWidth: 17, minHeight: 17 }} />
-          </button>
-        )}
-        <div style={{
-          position: 'absolute', top: 0, zIndex: 2,
-          // Anchored to the right: collapsed it sits just left of the gear (right:
-          // 52, a clear gap without overlapping); open it slides to right:0 and
-          // grows to full width, covering the faded gear.
-          right: searchOpen ? 0 : (isOwner ? 24 : 0),
-          display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
-          width: searchOpen ? '100%' : 30, height: 30,
-          background: searchOpen ? 'var(--bg-input)' : 'transparent',
-          border: `1px solid ${searchOpen ? 'var(--border-bright)' : 'transparent'}`,
-          borderRadius: 'var(--radius)', overflow: 'hidden',
-          boxShadow: searchOpen ? '0 0 0 1px var(--accent-glow)' : 'none',
-          transition: 'width 220ms cubic-bezier(0.22,0.61,0.36,1), right 220ms cubic-bezier(0.22,0.61,0.36,1), border-color 180ms ease, background-color 180ms ease',
-        }}>
-          <button type="button" aria-label="Search this world"
-            onClick={() => (searchOpen ? collapseSearch() : openSearch())}
-            onMouseEnter={e => { if (!searchOpen) e.currentTarget.style.color = 'var(--text-accent)'; }}
-            onMouseLeave={e => { if (!searchOpen) e.currentTarget.style.color = 'var(--text-primary)'; }}
-            style={{
-              flex: '0 0 30px', width: 30, height: 30, display: 'flex',
-              alignItems: 'center', justifyContent: 'center',
-              background: 'none', border: 'none',
-              cursor: searchOpen ? 'default' : 'pointer',
-              color: searchOpen ? 'var(--text-dim)' : 'var(--text-primary)',
-            }}>
-            <SearchIcon size={17} style={{ display: 'block', flexShrink: 0, minWidth: 17, minHeight: 17 }} />
-          </button>
-          <input ref={searchInputRef} type="text" value={search}
-            onChange={e => setSearch(e.target.value)}
-            onBlur={collapseSearch}
-            onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); setSearchOpen(false); e.currentTarget.blur(); } }}
-            placeholder="Search this world…" autoComplete="off"
-            style={{
-              flex: '1 1 auto', minWidth: 0, background: 'none', border: 'none',
-              outline: 'none', boxShadow: 'none', color: 'var(--text-primary)', fontFamily: 'var(--font-body)',
-              fontSize: '0.95rem', padding: '0 0.2rem',
-              opacity: searchOpen ? 1 : 0, transition: 'opacity 140ms ease 90ms',
-            }} />
-          {searchOpen && search && (
-            <button type="button" aria-label="Clear search"
-              onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}
-              style={{ flex: '0 0 auto', background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: '1.05rem', lineHeight: 1, padding: '0 0.7rem 0 0.3rem' }}>
-              ✕
-            </button>
-          )}
-        </div>
-      </div>
-
-      {isPhone && searching ? (
-        <>
-          <div style={{ ...eyebrow }}>Results · {searchResults.rows.length}{searchResults.truncated ? '+' : ''}</div>
-          {renderResultRows()}
-        </>
-      ) : (
-        <>
-          {/* Home + Calendar — world-level peers above the Lore divider. They sit in
-              their OWN tight group rather than directly in the rail's flex column:
-              that column uses a 0.75rem gap to separate SECTIONS, so as bare
-              siblings these two were spaced three times as far apart as the
-              category rows below them. Same 0.15rem gap as a category group, so a
-              row is a row wherever it appears; the section spacing is unaffected. */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-          <button type="button" onClick={selectHome} style={{
-            display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%',
-            textAlign: 'left', cursor: 'pointer', padding: '0.5rem 0.6rem',
-            background: showHome ? 'var(--bg-raised)' : 'transparent',
-            border: 'none', borderLeft: `2px solid ${showHome ? 'var(--accent)' : 'transparent'}`,
-            color: showHome ? 'var(--text-accent)' : 'var(--text-primary)',
-            fontFamily: 'var(--font-body)', fontSize: '0.95rem',
-          }}>
-            <HomeIcon size={17} /> Home
-          </button>
-          {/* World Calendar — only shown when the pack actually has a calendar
-              (calendar-date fields degrade to a note without one, so there'd be
-              nothing to plot). A peer of Home, not a lore category. */}
-          {calendar && !calHidden && (
-            <button type="button" onClick={selectCalendar} style={{
-              display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%',
-              textAlign: 'left', cursor: 'pointer', padding: '0.5rem 0.6rem',
-              background: calendarOpen ? 'var(--bg-raised)' : 'transparent',
-              border: 'none', borderLeft: `2px solid ${calendarOpen ? 'var(--accent)' : 'transparent'}`,
-              color: calendarOpen ? 'var(--text-accent)' : 'var(--text-primary)',
-              fontFamily: 'var(--font-body)', fontSize: '0.95rem',
-            }}>
-              <CalendarIcon size={17} /> Calendar
-            </button>
-          )}
-          </div>
-          <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--accent), transparent)' }} />
-          <div style={{ ...eyebrow, marginBottom: '0.15rem' }}>Lore</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-            {categories.filter(c => !c.hidden).map(c => {
-              const on = !showHome && c.id === activeCat;
-              return (
-                <button key={c.id} type="button" onClick={() => selectCategory(c.id)} style={{
-                  display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%',
-                  textAlign: 'left', cursor: 'pointer', padding: '0.5rem 0.6rem',
-                  background: on ? 'var(--bg-raised)' : 'transparent',
-                  border: 'none', borderLeft: `2px solid ${on ? 'var(--accent)' : 'transparent'}`,
-                  color: on ? 'var(--text-accent)' : 'var(--text-primary)',
-                  fontFamily: 'var(--font-body)', fontSize: '0.95rem',
-                }}>
-                  <CatIcon name={c.icon} size={17} />
-                  {c.label}
-                </button>
-              );
-            })}
-          </div>
-          {/* Campaigns — a PEER of the whole lore tree, not a lore category.
-              Campaigns have children (sessions), live in campaigns.json rather
-              than the pack, and are cross-user relational, so they can't be a
-              category however much the rail makes them look like one. */}
-          {campaigns.length > 0 && (
-            <>
-              <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--accent), transparent)' }} />
-              <div style={{ ...eyebrow, marginBottom: '0.15rem' }}>Campaigns</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-                {campaigns
-                  .filter(c => showArchivedCamps || c.status !== 'archived')
-                  .map(c => {
-                    const on = c.id === activeCampaign;
-                    return (
-                      <button key={c.id} type="button" onClick={() => selectCampaign(c.id)} style={{
-                        display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%',
-                        textAlign: 'left', cursor: 'pointer', padding: '0.5rem 0.6rem',
-                        background: on ? 'var(--bg-raised)' : 'transparent',
-                        border: 'none', borderLeft: `2px solid ${on ? 'var(--accent)' : 'transparent'}`,
-                        color: on ? 'var(--text-accent)' : 'var(--text-primary)',
-                        fontFamily: 'var(--font-body)', fontSize: '0.95rem',
-                        opacity: c.status === 'archived' ? 0.6 : 1,
-                      }}>
-                        <CatIcon name="flag" size={17} />
-                        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {c.name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                {campaigns.some(c => c.status === 'archived') && (
-                  <button type="button" onClick={() => setShowArchivedCamps(v => !v)}
-                    style={{
-                      background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left',
-                      color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.65rem',
-                      letterSpacing: '0.08em', textTransform: 'uppercase', padding: '0.35rem 0.6rem',
-                    }}>
-                    {showArchivedCamps ? 'Hide archived' : 'Show archived'}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-
-          {/* System reference (Wave C) — the section §4d reserved room for. Shown
-              ONLY when the world is stamped with a system whose bundle declares
-              reference types; an unstamped world renders nothing here rather than
-              an empty placeholder implying missing function. These are types from
-              the BUNDLE, not categories from the pack — but they're the same
-              shape, so they render through the same row. */}
-          {sysTypes.length > 0 && (
-            <>
-              <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--accent), transparent)' }} />
-              <div style={{ ...eyebrow, marginBottom: '0.15rem' }}>System</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-                {sysTypes.map(t => {
-                  const on = !showHome && tier === 'system' && t.id === activeCat;
-                  return (
-                    <button key={t.id} type="button" onClick={() => selectCategory(t.id, 'system')} style={{
-                      display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%',
-                      textAlign: 'left', cursor: 'pointer', padding: '0.5rem 0.6rem',
-                      background: on ? 'var(--bg-raised)' : 'transparent',
-                      border: 'none', borderLeft: `2px solid ${on ? 'var(--accent)' : 'transparent'}`,
-                      color: on ? 'var(--text-accent)' : 'var(--text-primary)',
-                      fontFamily: 'var(--font-body)', fontSize: '0.95rem',
-                    }}>
-                      <CatIcon name={t.icon} size={17} />
-                      {t.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-          {/* §4.10: the "World settings" rail item moved to a gear button beside
-              the search band above (owner-only). Nothing here now. */}
-        </>
-      )}
-    </div>
-  );
-
   // §4.11 Timeline — a VIEW of the active category's entries (NOT a new fetch:
-  // `entries` is already the canSee-filtered, fog-stripped §4.8 payload, so a
-  // member's timeline inherits their visibility for free). Dated entries sort by
-  // compareDates(start); undated ones bucket at the end, never dropped. Each row
-  // shows the formatted date (+ range if there's an end), the gap to the previous
-  // event via diffDays, name and subtitle; clicking uses the existing goToEntry.
+  // `entries` is already the canSee-filtered, fog-stripped §4.8 payload). Dated
+  // entries sort by compareDates(start); undated ones bucket at the end.
   const renderTimeline = () => {
-    const dated = [];
-    const undated = [];
+    const dated = [], undated = [];
     for (const e of entries) {
       const s = e.fields?.[startKey];
       if (s && Number.isInteger(s.year)) dated.push(e); else undated.push(e);
     }
     dated.sort((a, b) => compareDates(calendar, a.fields[startKey], b.fields[startKey]));
-
-    const row = (e, extra) => {
-      const on = active && active.id === e.id;
-      return (
-        <button key={e.id} type="button" onClick={() => openEntry(e)} style={{
-          display: 'block', textAlign: 'left', cursor: 'pointer', width: '100%',
-          padding: '0.5rem 0.7rem', background: 'var(--bg-raised)',
-          border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, borderRadius: '2px',
-          color: 'var(--text-primary)', fontFamily: 'var(--font-body)',
-        }}>
-          {extra}
-          <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-            <span style={{ color: 'var(--text-accent)', fontSize: '1rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{e.name}</span>
-            {e.visibility === 'hidden' && (
-              <span style={{ color: 'var(--text-dim)', flex: '0 0 auto' }} title="Hidden from players"><EyeOffIcon size={15} /></span>
-            )}
-          </span>
-          {e.fields?.subtitle && (
-            <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.fields.subtitle}</span>
-          )}
-        </button>
-      );
-    };
-
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', overflowY: 'auto', flex: '1 1 auto', minHeight: 0 }}>
-        {dated.length === 0 && undated.length === 0 && (
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', padding: '1rem 0', textAlign: 'center' }}>No entries yet.</div>
-        )}
+      <div className="ck-w-rows">
+        {!dated.length && !undated.length && <div className="ck-quiet">Nothing here yet.</div>}
         {dated.map((e, i) => {
           const s = e.fields[startKey];
           const end = endKey ? e.fields?.[endKey] : null;
-          const prev = i > 0 ? dated[i - 1].fields[startKey] : null;
-          const gap = prev ? diffDays(calendar, s, prev) : null;
-          const dateLine = (
-            <span style={{ display: 'block', fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.05em', marginBottom: '0.15rem' }}>
-              {formatDate(calendar, s)}{end && Number.isInteger(end.year) ? ` – ${formatDate(calendar, end)}` : ''}
-              {gap != null && gap > 0 ? `  ·  +${gap} day${gap === 1 ? '' : 's'}` : ''}
-            </span>
-          );
-          return row(e, dateLine);
+          const gap = i > 0 ? diffDays(calendar, s, dated[i - 1].fields[startKey]) : null;
+          const when = `${formatDate(calendar, s)}${end && Number.isInteger(end.year) ? ` to ${formatDate(calendar, end)}` : ''}`
+            + (gap != null && gap > 0 ? `, ${plural(gap, 'day')} later` : '');
+          return entryRow(e, when);
         })}
         {undated.length > 0 && (
           <>
-            <div style={{ ...eyebrow, marginTop: dated.length ? '0.4rem' : 0 }}>Undated · {undated.length}</div>
-            {undated.map(e => row(e, null))}
+            <div className="ck-w-sub-h">No date<span className="n">{undated.length}</span></div>
+            {undated.map(e => entryRow(e))}
           </>
         )}
       </div>
@@ -2166,11 +2078,9 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   };
 
   // The World Calendar — a rail-level pane (like Home), NOT scoped to one
-  // category. Aggregates every entry in the WHOLE world that has a
-  // calendar-date field, across every category, from the same canSee-filtered
-  // `allEntries` payload [[wiki]] resolution already uses — no extra fetch. Each
-  // entry's category can declare its own date field under a different key, so
-  // this looks the field up per-entry via `catById`, not a single `startKey`.
+  // category. Aggregates every dated entry in the whole world from `allEntries`
+  // (already canSee-filtered) — no extra fetch. Each category can declare its
+  // own date field, so it's looked up per entry.
   const globalDatedEntries = useMemo(() => {
     const out = [];
     for (const e of allEntries) {
@@ -2183,9 +2093,8 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     return out;
   }, [allEntries, catById]);
 
-  // Opens on the LATEST dated entry's month anywhere in the world (the most
-  // recent thing that happened), not the calendar's epoch — then `calCursor`
-  // takes over once the GM navigates with the ‹ › controls.
+  // Opens on the LATEST dated entry's month anywhere in the world, then
+  // `calCursor` takes over once the GM moves with ‹ ›.
   const defaultCalCursor = () => {
     if (!calendar) return null;
     if (globalDatedEntries.length) {
@@ -2206,17 +2115,13 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     const monthDef = months[cursor.month - 1];
     const monthDays = monthDef?.days || 0;
     const eraObj = eras.find(er => er.id === cursor.era);
-
     const gotoMonth = (delta) => {
       let month = cursor.month + delta, year = cursor.year;
       if (month < 1) { month = months.length; year -= 1; }
       else if (month > months.length) { month = 1; year += 1; }
       setCalCursor({ era: cursor.era, year, month });
     };
-
-    // Bucket this month's dated entries by day. Multi-day (start→end) entries
-    // are plotted on their START day only — a full date-range fill is future
-    // polish, not required to make the month useful.
+    // Multi-day entries show on their START day only.
     const byDay = new Map();
     for (const { entry, catLabel, date: d } of globalDatedEntries) {
       if (d.year !== cursor.year || d.month !== cursor.month) continue;
@@ -2224,7 +2129,6 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
       if (!byDay.has(d.day)) byDay.set(d.day, []);
       byDay.get(d.day).push({ entry, catLabel });
     }
-
     let leadBlanks = 0;
     if (weekdays.length) {
       const idx = weekdays.indexOf(weekdayOf(calendar, { era: cursor.era, year: cursor.year, month: cursor.month, day: 1 }));
@@ -2234,333 +2138,211 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     const cells = [];
     for (let i = 0; i < leadBlanks; i++) cells.push(null);
     for (let day = 1; day <= monthDays; day++) cells.push(day);
-
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        <div style={eyebrow}>World Calendar</div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <button type="button" className="btn-ghost" onClick={() => gotoMonth(-1)}
-            style={{ padding: '0.3rem 0.7rem' }} aria-label="Previous month">‹</button>
-          <div style={{ fontFamily: 'var(--font-body)', fontSize: '1.3rem', color: 'var(--text-accent)', textAlign: 'center' }}>
-            {monthDef?.name || `Month ${cursor.month}`} · {cursor.year}
-            {eraObj ? ` ${eraObj.abbr || eraObj.label || eraObj.id}` : ''}
-          </div>
-          <button type="button" className="btn-ghost" onClick={() => gotoMonth(1)}
-            style={{ padding: '0.3rem 0.7rem' }} aria-label="Next month">›</button>
-        </div>
-        {weekdays.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: '0.35rem' }}>
-            {weekdays.map(w => (
-              <div key={w} style={{
-                fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)',
-                textAlign: 'center', textTransform: 'uppercase', letterSpacing: '0.04em',
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}>{w}</div>
-            ))}
-          </div>
-        )}
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: '0.35rem' }}>
+      <>
+        {pageHead(`${monthDef?.name || `Month ${cursor.month}`} ${cursor.year}${eraObj ? ` ${eraObj.abbr || eraObj.label || eraObj.id}` : ''}`, 'Calendar', (
+          <>
+            <button type="button" className="ck-icon-btn" onClick={() => gotoMonth(-1)} aria-label="Previous month" title="Previous month"><ChevronLeftIcon size={18} /></button>
+            <button type="button" className="ck-icon-btn" onClick={() => gotoMonth(1)} aria-label="Next month" title="Next month"><ChevronRightIcon size={18} /></button>
+          </>
+        ))}
+        <div className="ck-w-cal" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, marginTop: '1.1rem' }}>
+          {weekdays.map(w => <div key={`w-${w}`} className="wd">{w}</div>)}
           {cells.map((day, i) => day == null ? <div key={`b${i}`} /> : (
-            <div key={day} style={{
-              minHeight: 84, border: '1px solid var(--border)', borderRadius: '2px',
-              padding: '0.3rem', background: 'var(--bg-raised)',
-              display: 'flex', flexDirection: 'column', gap: '0.2rem', overflow: 'hidden',
-            }}>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)' }}>{day}</span>
+            <div key={day} className="day">
+              <span>{day}</span>
               {(byDay.get(day) || []).slice(0, 3).map(({ entry, catLabel }) => (
-                <button key={entry.id} type="button" onClick={() => goToEntry(entry)}
-                  title={`${entry.name} · ${catLabel}`} style={{
-                    cursor: 'pointer', textAlign: 'left', background: 'var(--accent-glow)',
-                    border: '1px solid var(--accent)', borderRadius: '2px', color: 'var(--text-accent)',
-                    fontSize: '0.65rem', padding: '0.1rem 0.3rem', fontFamily: 'var(--font-body)',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  }}>{entry.name}</button>
+                <button key={entry.id} type="button" onClick={() => goToEntry(entry)} title={`${entry.name} (${catLabel})`}>{entry.name}</button>
               ))}
-              {(byDay.get(day) || []).length > 3 && (
-                <span style={{ fontSize: '0.6rem', color: 'var(--text-dim)' }}>+{byDay.get(day).length - 3} more</span>
-              )}
+              {(byDay.get(day) || []).length > 3 && <span>{byDay.get(day).length - 3} more</span>}
             </div>
           ))}
         </div>
         {globalDatedEntries.length === 0 && (
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', fontStyle: 'italic' }}>
-            No entries have a date yet — a category needs a calendar-date field, and an entry needs it filled in.
-          </div>
+          <p className="ck-w-quiet" style={{ marginTop: '1rem' }}>
+            No entries have a date yet. A category needs a date field, and an entry needs it filled in.
+          </p>
         )}
-      </div>
+      </>
     );
   };
 
-  // Sessions (Wave B) — this campaign's play log, ordered newest-first for
-  // browsing (the spine is still `number`, unchanged by this display choice; the
-  // server always returns it sorted ascending). An "Overview" row is pinned above
-  // the log so there's always a way back to the campaign summary in the reader —
-  // the same role the Home item plays above lore categories.
-  // The merged campaign pane (session picker strip + whatever's selected below
-  // it) — replaces the old three-panel layout (rail / session list / reader) for
-  // campaigns with a two-panel one (rail / this). A laptop-width three-way split
-  // left almost no room to write a scene; this gives the content the panel that
-  // used to be split between a session list and a reader. All the chips live in
-  // one row so Overview and every session stay one click away without a
-  // dedicated list view eating width. Session data is already role-serialized by
-  // the server — the isCampGM checks here only decide which CHROME to show.
-  const renderCampaignPane = () => {
+  // A campaign's middle column: Overview, then its sessions, newest first.
+  const renderCampaignList = () => {
     const isCampGM = campaignData?.role === 'owner';
     const list = [...sessions].sort((a, b) => b.number - a.number);
-    const chip = (key, label, on, onClick) => (
-      <button key={key} type="button" onClick={onClick} style={{
-        cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.7rem', letterSpacing: '0.03em',
-        padding: '0.35rem 0.65rem', borderRadius: '999px', whiteSpace: 'nowrap', flex: '0 0 auto',
-        color: on ? 'var(--bg-deep)' : 'var(--text-primary)',
-        background: on ? 'var(--accent)' : 'var(--bg-raised)',
-        border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`,
-      }}>
-        {label}
-      </button>
-    );
+    const camp = campaigns.find(c => c.id === activeCampaign);
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: '0.85rem' }}>
-          {chip('overview', 'Overview', !activeSession && !sessionDraft, selectOverview)}
-          {sessionsLoading && <span style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>Loading…</span>}
-          {list.map(s => chip(
-            s.id,
-            `#${s.number}${isCampGM && s.visibility === 'hidden' ? ' ●' : ''}`,
-            activeSession?.id === s.id && !sessionDraft,
-            () => selectSession(s),
-          ))}
+      <section>
+        <div className="ck-w-col-h">
+          <h2>{camp?.name || campaignData?.name || 'Campaign'}</h2>
           {isCampGM && (
-            <button type="button" onClick={startNewSession} className="btn-primary"
-              style={{ padding: '0.3rem 0.5rem', display: 'inline-flex', alignItems: 'center', marginLeft: 'auto', flex: '0 0 auto' }}
-              aria-label="New session" title="New session">
-              <PlusIcon size={15} />
-            </button>
+            <button type="button" className="ck-icon-btn" onClick={startNewSession} aria-label="New session" title="New session"><PlusIcon size={18} /></button>
           )}
         </div>
-        {sessionDraft ? renderSessionForm() : activeSession ? renderSessionDetail() : renderCampaign()}
-      </div>
+        <div className="ck-w-rows">
+          <button type="button" className="ck-w-row" onClick={selectOverview}
+            aria-current={!activeSession && !sessionDraft ? 'true' : undefined}>
+            <span className="tx">
+              <span className="nm"><span>Overview</span></span>
+              <span className="sb">{isCampGM ? 'Premise, party, join code' : 'Premise and party'}</span>
+            </span>
+          </button>
+        </div>
+        <div className="ck-w-sub-h">Sessions<span className="n">{sessions.length}</span></div>
+        <div className="ck-w-rows">
+          {sessionsLoading && !sessions.length && <div className="ck-quiet">Loading…</div>}
+          {!sessionsLoading && !sessions.length && (
+            <div className="ck-quiet">{isCampGM ? 'No sessions yet. Use + to start one.' : 'No sessions shared yet.'}</div>
+          )}
+          {list.map(s => (
+            <button key={s.id} type="button" className="ck-w-row" onClick={() => selectSession(s)}
+              aria-current={activeSession?.id === s.id && !sessionDraft ? 'true' : undefined}>
+              <span className="tx">
+                <span className="nm"><span>{s.number}. {s.title || 'Untitled session'}</span></span>
+                {sessionWhen(s) && <span className="sb">{sessionWhen(s)}</span>}
+              </span>
+              {isCampGM && s.visibility === 'hidden' && eyeMark()}
+            </button>
+          ))}
+        </div>
+      </section>
     );
   };
 
   // The read view of one session. The payload is already role-serialized by the
-  // server: a player's `s` has no scenes/nextTime/encounters/visibility at all,
-  // so this branches on `campaignData.role` only to hide GM chrome (the Prep
-  // block, the Edit/Delete row) — it never re-derives what content to show.
+  // server: a player's `s` has no scenes/nextTime/encounters at all, so this
+  // branches on `campaignData.role` only to hide GM chrome.
   const renderSessionDetail = () => {
     const s = activeSession;
     if (!s) return null;
     const isCampGM = campaignData?.role === 'owner';
     const prose = (label, text) => !text ? null : (
-      <div>
-        <div style={{ ...eyebrow, marginBottom: '0.3rem' }}>{label}</div>
+      <>
+        <h3 className="ck-w-h3">{label}</h3>
         <LoreMarkdown text={text} resolve={resolveLink} onLink={goToEntry} allowExternal={allowExternal} srcMap={mapSrc} />
-      </div>
+      </>
     );
     const scenes = Array.isArray(s.scenes) ? s.scenes : [];
     const hasRecord = s.record?.recap || s.record?.happened || s.record?.clues || s.record?.loot;
-
+    const sub = [`Session ${s.number}`, sessionWhen(s)].filter(Boolean).join(', ');
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem' }}>
-          <div style={{ minWidth: 0 }}>
-            <h2 style={{ fontSize: '1.5rem', color: 'var(--text-accent)', letterSpacing: '0.03em', lineHeight: 1.15 }}>
-              Session #{s.number}{s.title ? ` · ${s.title}` : ''}
-            </h2>
-            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginTop: '0.2rem', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
-              {s.date && <span>{s.date}</span>}
-              {s.inWorldDate && <span>{formatDate(calendar, s.inWorldDate)}</span>}
-              {!s.date && !s.inWorldDate && <span style={{ fontStyle: 'italic' }}>No date set</span>}
-            </div>
-          </div>
-          {isCampGM && <VisibilityPill value={s.visibility} />}
-        </div>
-
+      <>
+        {pageHead(s.title || `Session ${s.number}`, sub, isCampGM && (
+          <>
+            {editBtn(() => startEditSession(s))}
+            <ActionMenu ariaLabel="More actions" items={[
+              { label: 'Add file', icon: FileIcon, onClick: () => sessionAttachInputRef.current?.click() },
+              { divider: true },
+              { label: 'Delete session', icon: TrashIcon, danger: true, onClick: () => deleteSessionRow(s) },
+            ]} />
+          </>
+        ))}
         {isCampGM && (
-          <div>
-            <div style={{ ...eyebrow, marginBottom: '0.4rem' }}>Prep · GM only, never sent to players</div>
-            {scenes.length === 0 ? (
-              <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', fontStyle: 'italic', border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.6rem 0.75rem' }}>
-                No scenes prepped yet.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                {scenes.map((sc, i) => {
-                  const open = !viewScenesCollapsed.has(i);
-                  return (
-                    <div key={i} style={{ border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)' }}>
-                      <button type="button" onClick={() => toggleSceneCollapse(setViewScenesCollapsed, i)} style={{
-                        display: 'flex', alignItems: 'center', gap: '0.4rem', width: '100%', cursor: 'pointer',
-                        textAlign: 'left', background: 'none', border: 'none', padding: '0.6rem 0.75rem',
-                        color: 'var(--text-accent)', fontSize: '1rem', fontFamily: 'var(--font-body)',
-                      }}>
-                        <span style={{ display: 'inline-block', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 120ms ease', color: 'var(--text-dim)', flex: '0 0 auto' }}>▸</span>
-                        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          Scene {i + 1}{sc.name ? ` · ${sc.name}` : ''}
-                        </span>
-                      </button>
-                      {open && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', padding: '0 0.75rem 0.65rem' }}>
-                          {SESSION_SCENE_FIELDS_UI.map(([k, label]) => sc[k] ? (
-                            <div key={k}>
-                              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>{label}</div>
-                              <LoreMarkdown text={sc[k]} resolve={resolveLink} onLink={goToEntry} allowExternal={allowExternal} srcMap={mapSrc} />
-                            </div>
-                          ) : null)}
+          <>
+            <input ref={sessionAttachInputRef} type="file" style={{ display: 'none' }}
+              onChange={e => {
+                const f = e.target.files?.[0];
+                if (sessionAttachInputRef.current) sessionAttachInputRef.current.value = '';
+                if (f) uploadSessionAssetFile(f, 'hidden');
+              }} />
+            <div className="ck-w-meta"><VisibilityPill value={s.visibility} /></div>
+            <h3 className="ck-w-h3">
+              Prep <span className="ck-info" title="Prep is never shown to players"><InfoIcon size={14} /></span>
+            </h3>
+            {scenes.length === 0 ? <div className="ck-w-quiet">No scenes planned.</div> : scenes.map((sc, i) => {
+              const open = !viewScenesCollapsed.has(i);
+              return (
+                <div key={i} className="ck-w-scene" data-open={open}>
+                  <button type="button" className="hd" aria-expanded={open}
+                    onClick={() => toggleSceneCollapse(setViewScenesCollapsed, i)}>
+                    <span className="ck-chev"><ChevronDownIcon size={15} /></span>
+                    <span className="num">{i + 1}</span>
+                    <span>{sc.name || 'Untitled scene'}</span>
+                  </button>
+                  {open && (
+                    <div className="bd">
+                      {SESSION_SCENE_FIELDS_UI.map(([k, label]) => sc[k] ? (
+                        <div key={k}>
+                          <div className="lb">{label}</div>
+                          <LoreMarkdown text={sc[k]} resolve={resolveLink} onLink={goToEntry} allowExternal={allowExternal} srcMap={mapSrc} />
                         </div>
-                      )}
+                      ) : null)}
+                      {!SESSION_SCENE_FIELDS_UI.some(([k]) => sc[k]) && <div className="ck-w-quiet">Nothing written for this scene.</div>}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                  )}
+                </div>
+              );
+            })}
+          </>
         )}
 
         {hasRecord ? (
           <>
             {prose('Recap', s.record?.recap)}
             {prose('What happened', s.record?.happened)}
-            {prose('Clues & information', s.record?.clues)}
+            {prose('Clues handed out', s.record?.clues)}
             {prose('Loot', s.record?.loot)}
           </>
         ) : (
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', fontStyle: 'italic' }}>
-            {isCampGM ? 'No record written yet.' : "The GM hasn't shared a record for this session yet."}
-          </div>
+          <>
+            <h3 className="ck-w-h3">What happened</h3>
+            <div className="ck-w-quiet">{isCampGM ? 'Not written yet.' : "The GM hasn't shared this yet."}</div>
+          </>
         )}
 
-        {isCampGM && s.nextTime && prose('Next time', s.nextTime)}
+        {isCampGM && (s.nextTime ? prose('Next time', s.nextTime) : (
+          <><h3 className="ck-w-h3">Next time</h3><div className="ck-w-quiet">Not written yet.</div></>
+        ))}
 
         {isCampGM && Array.isArray(s.encounters) && s.encounters.length > 0 && (
-          <div>
-            <div style={{ ...eyebrow, marginBottom: '0.4rem' }}>Encounters</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-              {s.encounters.map((e, i) => (
-                <div key={i} style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
-                  border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.4rem 0.6rem',
-                }}>
-                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {e.name || `Encounter ${i + 1}`}
-                  </span>
-                  <span style={{
-                    fontFamily: 'var(--font-mono)', fontSize: '0.6rem', letterSpacing: '0.06em', textTransform: 'uppercase',
-                    padding: '0.15rem 0.5rem', borderRadius: '999px', flex: '0 0 auto',
-                    color: e.status === 'run' ? 'var(--positive)' : 'var(--neutral)',
-                    border: `1px solid ${e.status === 'run' ? 'var(--positive)' : 'var(--neutral)'}`,
-                  }}>
-                    {e.status === 'run' ? 'Run' : 'Ready'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+          <>
+            <h3 className="ck-w-h3">Encounters</h3>
+            {s.encounters.map((e, i) => (
+              <div key={i} className="ck-w-file">
+                <div className="tx">{e.name || `Encounter ${i + 1}`}</div>
+                <span className="ck-badge">{e.status === 'run' ? 'Played' : 'Ready'}</span>
+              </div>
+            ))}
+          </>
         )}
 
-        {/* Attachments. The server already filtered `sessionAssets` for this
-            role — owner gets hidden+shared, a player gets shared-only — so this
-            renders whatever came back with no client-side gating. The GM alone
-            gets upload/visibility/remove controls; a player gets a plain,
-            read-only download list (and the section is hidden entirely for them
-            when empty, rather than showing an empty "Attachments" header). */}
-        {(isCampGM || sessionAssets.length > 0) && (
-          <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.6rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-              <div style={eyebrow}>Attachments · {sessionAssets.length}</div>
-              {isCampGM && (
-                <>
-                  <input ref={sessionAttachInputRef} type="file" style={{ display: 'none' }}
-                    onChange={e => {
-                      const f = e.target.files?.[0];
-                      if (sessionAttachInputRef.current) sessionAttachInputRef.current.value = '';
-                      if (f) uploadSessionAssetFile(f, 'hidden');
-                    }} />
-                  <button className="btn-ghost" style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem', minHeight: 28 }}
-                    onClick={() => sessionAttachInputRef.current && sessionAttachInputRef.current.click()}>+ Add file</button>
-                </>
-              )}
-            </div>
-            {sessionAssets.length === 0 && (
-              <div style={{ color: 'var(--text-dim)', fontSize: '0.78rem' }}>No files attached.</div>
-            )}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-              {sessionAssets.map(a => (
-                <div key={a.key} style={{
-                  display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.25rem 0.4rem',
-                  border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)',
-                }}>
-                  {a.isImage
-                    ? <img src={a.url} alt="" style={{ width: 26, height: 26, objectFit: 'cover', borderRadius: '2px', flex: '0 0 auto' }} />
-                    : <span style={{ color: 'var(--text-dim)', flex: '0 0 auto' }}><FileIcon size={15} /></span>}
-                  <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-                    <a href={a.url} target="_blank" rel="noopener noreferrer" style={{
-                      display: 'block', color: 'var(--text-accent)', fontSize: '0.82rem',
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }}>{a.name}</a>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.55rem', color: 'var(--text-dim)' }}>
-                      {(a.ext || '').toUpperCase()} · {humanSize(a.size || 0)}
-                    </div>
-                  </div>
-                  {isCampGM && (
-                    <>
-                      <button type="button" onClick={() => toggleSessionAssetVisibility(a)} style={{
-                        cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.58rem', letterSpacing: '0.05em',
-                        textTransform: 'uppercase', padding: '0.15rem 0.45rem', borderRadius: '999px', flex: '0 0 auto', whiteSpace: 'nowrap',
-                        color: a.visibility === 'shared' ? 'var(--bg-deep)' : VIS[a.visibility === 'shared' ? 'shared' : 'hidden'].color,
-                        background: a.visibility === 'shared' ? VIS.shared.color : 'transparent',
-                        border: `1px solid ${a.visibility === 'shared' ? VIS.shared.color : VIS.hidden.color}`,
-                      }} title="Click to toggle player visibility">
-                        {a.visibility === 'shared' ? 'Shared' : 'Hidden'}
-                      </button>
-                      <button className="btn-ghost" style={{ padding: '0.15rem 0.4rem', fontSize: '0.66rem', color: 'var(--danger)', flex: '0 0 auto', minHeight: 28 }}
-                        onClick={() => removeSessionAsset(a.key)}>Remove</button>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
+        {/* Files. The server already filtered `sessionAssets` for this role. The
+            GM can change who sees each file and remove it; players just open. */}
+        {sessionAssets.length > 0 && (
+          <>
+            <h3 className="ck-w-h3">Files<span className="n">{sessionAssets.length}</span></h3>
+            {sessionAssets.map(a => (
+              <FileRow key={a.key} a={a} onRemove={isCampGM ? () => removeSessionAsset(a) : undefined}
+                extra={isCampGM && (
+                  <button type="button" className="ck-badge" onClick={() => toggleSessionAssetVisibility(a)}
+                    title="Change who can see this file">
+                    {a.visibility === 'shared' ? <><EyeIcon size={13} />Players can see</> : <><EyeOffIcon size={13} />GMs only</>}
+                  </button>
+                )} />
+            ))}
+          </>
         )}
-
-        {isCampGM && (
-          <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.5rem' }}>
-            <button className="btn-primary" style={denseBtn} onClick={() => startEditSession(s)}>Edit</button>
-            <button className="btn-danger" style={denseBtn} onClick={() => deleteSessionRow(s)}>Delete</button>
-          </div>
-        )}
-      </div>
+      </>
     );
   };
 
   // The create/edit form — owner-only (the server 403s a player's write anyway).
-  // Prep is a repeatable list of SCENE cards (add/remove/reorder), each with the
-  // "Script" template's 8 prompts. Record keeps the old flat shape — the GM
-  // writes what happened once, not per-scene. No fog hint on Prep fields: Prep
-  // is already a structural GM-only boundary (never serialized to a player at
-  // all — see loreAccess.js), so `||fog||` inside it would hide nothing further.
-  // The hint stays on Record fields, where fog does real work (a shared recap
-  // that still needs to hide who forged the ledger).
+  // Prep is a list of scenes (add/remove/reorder), each with the "Script"
+  // template's prompts. No fog on Prep fields: Prep is never sent to players at
+  // all, so ||fog|| inside it would hide nothing further. Fog stays on Record.
   const renderSessionForm = () => {
     const d = sessionDraft;
     if (!d) return null;
     const isNew = !d._id;
     const setRecord = (k, v) => setSessionDraft(dr => ({ ...dr, record: { ...dr.record, [k]: v } }));
-    const gmField = (label, hint, value, onChange, rows = 3) => (
-      <div>
-        <label style={labelStyle}>{label}</label>
-        <WikiTextarea rows={rows} value={value} names={entryNames} onChange={onChange}
-          allowExternalLink={allowExternal} allowFog={false}
-          style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }} placeholder={hint} />
-      </div>
+    const field = (label, value, onChange, { rows = 3, hint, fog = true } = {}) => (
+      <>
+        <div className="ck-lbl">{label}</div>
+        <WikiTextarea rows={rows} value={value} names={entryNames} onChange={onChange} placeholder={hint}
+          allowExternalLink={allowExternal} allowFog={fog} />
+      </>
     );
-    const recordField = (label, value, onChange, rows = 3) => (
-      <div>
-        <label style={labelStyle}>{label}  ·  ||text|| = GM-only fog</label>
-        <WikiTextarea rows={rows} value={value} names={entryNames} onChange={onChange}
-          allowExternalLink={allowExternal} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }} />
-      </div>
-    );
-
     const addScene    = () => setSessionDraft(dr => ({ ...dr, scenes: [...dr.scenes, emptyScene()] }));
     const updateScene = (i, patch) => setSessionDraft(dr => ({ ...dr, scenes: dr.scenes.map((sc, idx) => idx === i ? { ...sc, ...patch } : sc) }));
     const removeScene = (i) => setSessionDraft(dr => ({ ...dr, scenes: dr.scenes.filter((_, idx) => idx !== i) }));
@@ -2571,840 +2353,528 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
       [next[i], next[j]] = [next[j], next[i]];
       return { ...dr, scenes: next };
     });
-
     const addEncounter    = () => setSessionDraft(dr => ({ ...dr, encounters: [...dr.encounters, { name: '', notes: '', status: 'ready' }] }));
     const updateEncounter = (i, patch) => setSessionDraft(dr => ({ ...dr, encounters: dr.encounters.map((e, idx) => idx === i ? { ...e, ...patch } : e) }));
     const removeEncounter = (i) => setSessionDraft(dr => ({ ...dr, encounters: dr.encounters.filter((_, idx) => idx !== i) }));
 
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div style={eyebrow}>{isNew ? 'New session' : `Edit · Session #${d.number}`}</div>
-
-        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 200px' }}>
-            <label style={labelStyle}>Title</label>
-            <input value={d.title} onChange={e => setSessionDraft(dr => ({ ...dr, title: e.target.value }))}
-              style={inputStyle} placeholder="e.g. The Counting House" autoFocus />
+      <div className="ck-w-form">
+        {pageHead(isNew ? 'New session' : `Edit session ${d.number}`)}
+        <div className="ck-w-two" style={{ marginTop: '.75rem' }}>
+          <div>
+            <label className="ck-lbl" htmlFor="ss-title">Title</label>
+            <label className="ck-field"><input id="ss-title" value={d.title} autoFocus placeholder="The counting house"
+              onChange={e => setSessionDraft(dr => ({ ...dr, title: e.target.value }))} /></label>
           </div>
-          <div style={{ flex: '1 1 140px' }}>
-            <label style={labelStyle}>Real-world date</label>
-            <input type="date" value={d.date || ''} onChange={e => setSessionDraft(dr => ({ ...dr, date: e.target.value }))} style={inputStyle} />
-          </div>
-        </div>
-
-        <div>
-          <label style={labelStyle}>In-world date — a separate axis from the date above, never inferred from it</label>
-          <CalendarDateField calendar={calendar} off={calHidden} value={d.inWorldDate}
-            onChange={v => setSessionDraft(dr => ({ ...dr, inWorldDate: v }))} />
-        </div>
-
-        <div>
-          <label style={labelStyle}>Share with players</label>
-          <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.3rem' }}>
-            {VIS_ORDER.map(v => (
-              <button key={v} type="button" onClick={() => setSessionDraft(dr => ({ ...dr, visibility: v }))} style={{
-                cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.65rem', letterSpacing: '0.06em',
-                textTransform: 'uppercase', padding: '0.3rem 0.7rem', borderRadius: '999px',
-                color: d.visibility === v ? 'var(--bg-deep)' : VIS[v].color,
-                background: d.visibility === v ? VIS[v].color : 'transparent',
-                border: `1px solid ${VIS[v].color}`,
-              }}>
-                {VIS[v].label}
-              </button>
-            ))}
-          </div>
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem', marginTop: '0.3rem' }}>
-            {d.visibility === 'shared' ? 'The Record below becomes visible to players. Prep never is, regardless.' : 'GM only — players do not see this session exists.'}
+          <div>
+            <label className="ck-lbl" htmlFor="ss-date">Played on</label>
+            <label className="ck-field"><input id="ss-date" type="date" value={d.date || ''}
+              onChange={e => setSessionDraft(dr => ({ ...dr, date: e.target.value }))} /></label>
           </div>
         </div>
+        {calendar && (
+          <>
+            <div className="ck-lbl">Date in the world</div>
+            <CalendarDateField calendar={calendar} off={calHidden} value={d.inWorldDate}
+              onChange={v => setSessionDraft(dr => ({ ...dr, inWorldDate: v }))} />
+          </>
+        )}
+        <div className="ck-lbl">Who can read it</div>
+        <VisibilitySwitch value={d.visibility} onChange={v => setSessionDraft(dr => ({ ...dr, visibility: v }))} />
+        <div className="ck-w-hint">
+          {d.visibility === 'shared' ? 'Players can read what happened. Prep is never shown to them.' : "Players can't see this session, or that it exists."}
+        </div>
 
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.8rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-            <div style={eyebrow}>Prep · Scenes — the rails. GM only, never sent to players.</div>
-            <button type="button" className="btn-ghost" style={{ padding: '0.25rem 0.6rem', fontSize: '0.78rem' }} onClick={addScene}>+ Add scene</button>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
-            {d.scenes.map((sc, i) => {
-              const open = !formScenesCollapsed.has(i);
-              return (
-                <div key={i} style={{ border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.65rem 0.75rem', display: 'flex', flexDirection: 'column', gap: open ? '0.55rem' : 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <button type="button" onClick={() => toggleSceneCollapse(setFormScenesCollapsed, i)}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.2rem', color: 'var(--text-dim)', flex: '0 0 auto', display: 'inline-flex' }}
-                      aria-label={open ? 'Collapse scene' : 'Expand scene'} title={open ? 'Collapse' : 'Expand'}>
-                      <span style={{ display: 'inline-block', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 120ms ease' }}>▸</span>
-                    </button>
-                    <span style={{ ...eyebrow, flex: '0 0 auto' }}>Scene {i + 1}</span>
-                    <input value={sc.name} onChange={e => updateScene(i, { name: e.target.value })}
-                      placeholder="Scene name (e.g. Ellis discovers the truth)" style={{ ...inputStyle, flex: 1 }} />
-                    <button type="button" className="btn-ghost" style={{ padding: '0.2rem 0.4rem' }} disabled={i === 0}
-                      onClick={() => moveScene(i, -1)} aria-label="Move scene up" title="Move up">↑</button>
-                    <button type="button" className="btn-ghost" style={{ padding: '0.2rem 0.4rem' }} disabled={i === d.scenes.length - 1}
-                      onClick={() => moveScene(i, 1)} aria-label="Move scene down" title="Move down">↓</button>
-                    <button type="button" className="btn-ghost" style={{ padding: '0.2rem 0.4rem', color: 'var(--danger)' }}
-                      onClick={() => removeScene(i)} aria-label="Remove scene" title="Remove scene">✕</button>
-                  </div>
-                  {open && SESSION_SCENE_FIELDS_UI.map(([k, label, hint]) => (
-                    <React.Fragment key={k}>{gmField(label, hint, sc[k], v => updateScene(i, { [k]: v }), k === 'dialog' || k === 'skillChecks' ? 2 : 3)}</React.Fragment>
+        <h3 className="ck-w-h3" style={{ marginTop: '1.6rem' }}>
+          Prep <span className="ck-info" title="Prep is never shown to players"><InfoIcon size={14} /></span>
+          <button type="button" className="ck-ghost" onClick={addScene}><PlusIcon size={15} />Add scene</button>
+        </h3>
+        {d.scenes.length === 0 && <div className="ck-w-quiet">No scenes yet.</div>}
+        {d.scenes.map((sc, i) => {
+          const open = !formScenesCollapsed.has(i);
+          return (
+            <div key={i} className="ck-w-scene" data-open={open}>
+              <div className="hd">
+                <button type="button" className="ck-icon-btn" aria-expanded={open}
+                  aria-label={open ? 'Fold scene' : 'Open scene'} title={open ? 'Fold' : 'Open'}
+                  onClick={() => toggleSceneCollapse(setFormScenesCollapsed, i)}>
+                  <span className="ck-chev"><ChevronDownIcon size={15} /></span>
+                </button>
+                <span className="num">{i + 1}</span>
+                <label className="ck-field" style={{ flex: 1, minWidth: 0 }}>
+                  <input value={sc.name} placeholder="Scene name" aria-label={`Scene ${i + 1} name`}
+                    onChange={e => updateScene(i, { name: e.target.value })} />
+                </label>
+                <button type="button" className="ck-icon-btn" disabled={i === 0} onClick={() => moveScene(i, -1)} aria-label="Move scene up" title="Move up"><ArrowUpIcon size={15} /></button>
+                <button type="button" className="ck-icon-btn" disabled={i === d.scenes.length - 1} onClick={() => moveScene(i, 1)} aria-label="Move scene down" title="Move down"><ArrowDownIcon size={15} /></button>
+                <button type="button" className="ck-icon-btn" onClick={() => removeScene(i)} aria-label="Remove scene" title="Remove scene"><TrashIcon size={15} /></button>
+              </div>
+              {open && (
+                <div className="bd">
+                  {SESSION_SCENE_FIELDS_UI.map(([k, label, hint]) => (
+                    <React.Fragment key={k}>{field(label, sc[k], v => updateScene(i, { [k]: v }),
+                      { rows: k === 'dialog' || k === 'skillChecks' ? 2 : 3, hint, fog: false })}</React.Fragment>
                   ))}
                 </div>
-              );
-            })}
-            {d.scenes.length === 0 && (
-              <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', fontStyle: 'italic' }}>No scenes yet — add one to start prepping.</div>
-            )}
-          </div>
-        </div>
+              )}
+            </div>
+          );
+        })}
 
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.8rem' }}>
-          <div style={{ ...eyebrow, marginBottom: '0.5rem' }}>Record — what actually happened, shareable per the toggle above.</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-            {recordField('Recap — read this aloud, two or three sentences', d.record.recap, v => setRecord('recap', v), 3)}
-            {recordField('What happened', d.record.happened, v => setRecord('happened', v), 5)}
-            {recordField('Clues & information handed out', d.record.clues, v => setRecord('clues', v), 4)}
-            {recordField('Loot', d.record.loot, v => setRecord('loot', v), 3)}
-          </div>
-        </div>
+        <h3 className="ck-w-h3" style={{ marginTop: '1.6rem' }}>What happened</h3>
+        {field('Recap to read aloud', d.record.recap, v => setRecord('recap', v), { hint: 'Two or three sentences.' })}
+        {field('What happened', d.record.happened, v => setRecord('happened', v), { rows: 5 })}
+        {field('Clues handed out', d.record.clues, v => setRecord('clues', v), { rows: 4 })}
+        {field('Loot', d.record.loot, v => setRecord('loot', v))}
+        {fogHint}
 
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.8rem' }}>
-          {gmField('Next time — prep this session generates for the next one', '', d.nextTime, v => setSessionDraft(dr => ({ ...dr, nextTime: v })), 5)}
-        </div>
+        <h3 className="ck-w-h3" style={{ marginTop: '1.6rem' }}>Next time</h3>
+        <WikiTextarea rows={5} value={d.nextTime} names={entryNames} allowExternalLink={allowExternal} allowFog={false}
+          placeholder="What this session sets up for the next one."
+          onChange={v => setSessionDraft(dr => ({ ...dr, nextTime: v }))} />
 
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.8rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-            <div style={eyebrow}>Encounters</div>
-            <button type="button" className="btn-ghost" style={{ padding: '0.25rem 0.6rem', fontSize: '0.78rem' }} onClick={addEncounter}>+ Add</button>
+        <h3 className="ck-w-h3" style={{ marginTop: '1.6rem' }}>
+          Encounters
+          <button type="button" className="ck-ghost" onClick={addEncounter}><PlusIcon size={15} />Add encounter</button>
+        </h3>
+        {d.encounters.length === 0 && <div className="ck-w-quiet">No encounters yet.</div>}
+        {d.encounters.map((e, i) => (
+          <div key={i} className="ck-w-scene" data-open="true">
+            <div className="hd">
+              <label className="ck-field" style={{ flex: 1, minWidth: 0 }}>
+                <input value={e.name} placeholder="Encounter name" aria-label={`Encounter ${i + 1} name`}
+                  onChange={ev => updateEncounter(i, { name: ev.target.value })} />
+              </label>
+              <span className="ck-seg" role="group" aria-label="Status">
+                <button type="button" aria-pressed={e.status !== 'run'} onClick={() => updateEncounter(i, { status: 'ready' })}>Ready</button>
+                <button type="button" aria-pressed={e.status === 'run'} onClick={() => updateEncounter(i, { status: 'run' })}>Played</button>
+              </span>
+              <button type="button" className="ck-icon-btn" onClick={() => removeEncounter(i)} aria-label="Remove encounter" title="Remove encounter"><TrashIcon size={15} /></button>
+            </div>
+            <div className="bd" style={{ paddingLeft: '.6rem' }}>
+              <textarea className="ck-w-input" rows={2} value={e.notes} placeholder="Notes" aria-label="Notes"
+                onChange={ev => updateEncounter(i, { notes: ev.target.value })} />
+            </div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            {d.encounters.map((e, i) => (
-              <div key={i} style={{ border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.5rem 0.6rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                <div style={{ display: 'flex', gap: '0.4rem' }}>
-                  <input value={e.name} onChange={ev => updateEncounter(i, { name: ev.target.value })}
-                    placeholder="Encounter name" style={{ ...inputStyle, flex: 1 }} />
-                  <button type="button" onClick={() => updateEncounter(i, { status: e.status === 'run' ? 'ready' : 'run' })} style={{
-                    cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.6rem', letterSpacing: '0.06em',
-                    textTransform: 'uppercase', padding: '0.3rem 0.6rem', borderRadius: '999px', whiteSpace: 'nowrap',
-                    color: e.status === 'run' ? 'var(--bg-deep)' : 'var(--neutral)',
-                    background: e.status === 'run' ? 'var(--positive)' : 'transparent',
-                    border: `1px solid ${e.status === 'run' ? 'var(--positive)' : 'var(--neutral)'}`,
-                  }}>
-                    {e.status === 'run' ? 'Run' : 'Ready'}
-                  </button>
-                  <button type="button" className="btn-ghost" style={{ padding: '0.25rem 0.5rem', color: 'var(--danger)' }}
-                    onClick={() => removeEncounter(i)} aria-label="Remove encounter">✕</button>
-                </div>
-                <textarea value={e.notes} onChange={ev => updateEncounter(i, { notes: ev.target.value })}
-                  placeholder="Notes" rows={2} style={{ ...inputStyle, resize: 'vertical' }} />
-              </div>
-            ))}
-            {d.encounters.length === 0 && (
-              <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem', fontStyle: 'italic' }}>No encounters prepped.</div>
-            )}
-          </div>
-        </div>
+        ))}
 
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button className="btn-primary" onClick={saveSession} disabled={sessionSaving}>
-            {sessionSaving ? 'Saving…' : 'Save'}
-          </button>
-          <button className="btn-ghost" onClick={() => setSessionDraft(null)} disabled={sessionSaving}>Cancel</button>
-        </div>
+        {formFoot(() => setSessionDraft(null), saveSession, { saving: sessionSaving })}
       </div>
     );
   };
 
-  const renderList = () => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', height: '100%', minHeight: 0 }}>
-      {/* Header: a results/category count on the left, view controls on the right.
-          The search box lives in the rail (§4l), so a non-empty query renders
-          global results here. §4.11: when the category has a calendar-date field
-          and the pack has a calendar, a List/Timeline/Calendar switch appears;
-          the + still creates in the active category. */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-        <div style={{ ...eyebrow }}>
-          {searching
-            ? `Results · ${searchResults.rows.length}${searchResults.truncated ? '+' : ''}`
-            : `${catDef ? catDef.label : ''} · ${filtered.length}`}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-          {!searching && canTimeline && (
-            <div style={{ display: 'flex', gap: '0.2rem' }}>
-              {[['list', 'List'], ['timeline', 'Timeline']].map(([v, label]) => (
-                <button key={v} type="button" onClick={() => setViewMode(v)}
-                  aria-pressed={viewMode === v} title={`Show as ${label.toLowerCase()}`}
-                  style={{
-                    cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
-                    letterSpacing: '0.08em', textTransform: 'uppercase', padding: '0.3rem 0.6rem',
-                    borderRadius: '999px', whiteSpace: 'nowrap',
-                    color: viewMode === v ? 'var(--bg-deep)' : 'var(--text-dim)',
-                    background: viewMode === v ? 'var(--accent)' : 'transparent',
-                    border: `1px solid ${viewMode === v ? 'var(--accent)' : 'var(--border)'}`,
-                  }}>
-                  {label}
-                </button>
+  // The middle column: search results, a campaign's sessions, or the active
+  // category's entries (as a list or, with a calendar, a timeline).
+  const renderList = () => {
+    if (searching) {
+      return (
+        <section>
+          <div className="ck-w-col-h">
+            <h2>Results<span className="n">{searchResults.rows.length}{searchResults.truncated ? '+' : ''}</span></h2>
+          </div>
+          {renderResultRows()}
+        </section>
+      );
+    }
+    if (activeCampaign) return renderCampaignList();
+    const label = catDef?.label || '';
+    return (
+      <section>
+        <div className="ck-w-col-h">
+          <h2>{label}<span className="n">{filtered.length}</span></h2>
+          {canTimeline && (
+            <span className="ck-seg" role="group" aria-label="Show as">
+              {[['list', 'List'], ['timeline', 'Timeline']].map(([v, l]) => (
+                <button key={v} type="button" aria-pressed={viewMode === v} onClick={() => setViewMode(v)}>{l}</button>
               ))}
-            </div>
+            </span>
           )}
           {canEdit && (
-            <button type="button" onClick={startCreate} className="btn-primary"
-              style={{ padding: '0.35rem 0.55rem', display: 'inline-flex', alignItems: 'center' }} aria-label="New entry">
-              <PlusIcon size={16} />
-            </button>
+            <button type="button" className="ck-icon-btn" onClick={startCreate}
+              aria-label={`New entry in ${label}`} title="New entry"><PlusIcon size={18} /></button>
           )}
         </div>
-      </div>
-      {searching ? renderResultRows() : (
-        // keep-fade replays on the list⇄timeline switch (§4m/§4.10 pattern,
-        // gated by prefers-reduced-motion in index.css), keyed on the mode.
-        <div className="keep-fade" key={viewMode} style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {viewMode === 'timeline' && canTimeline ? renderTimeline() : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', overflowY: 'auto', flex: '1 1 auto', minHeight: 0 }}>
-          {filtered.length === 0 && (
-            <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', padding: '1rem 0', textAlign: 'center' }}>
-              No entries yet.
+        {/* keep-fade replays on the list⇄timeline switch (reduced-motion safe). */}
+        <div className="keep-fade" key={viewMode}>
+          {viewMode === 'timeline' && canTimeline ? renderTimeline() : (
+            <div className="ck-w-rows">
+              {filtered.length === 0 && (
+                <div className="ck-quiet">{canEdit ? 'Nothing here yet. Use + to add the first one.' : 'Nothing here yet.'}</div>
+              )}
+              {filtered.map(e => entryRow(e))}
             </div>
           )}
-          {filtered.map(e => {
-            const on = active && active.id === e.id;
-            return (
-              <button key={e.id} type="button" onClick={() => openEntry(e)} style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
-                textAlign: 'left', cursor: 'pointer', padding: '0.55rem 0.7rem', width: '100%',
-                background: 'var(--bg-raised)',
-                border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, borderRadius: '2px',
-                color: 'var(--text-primary)', fontFamily: 'var(--font-body)',
-              }}>
-                <span style={{ minWidth: 0 }}>
-                  <span style={{ display: 'block', color: 'var(--text-accent)', fontSize: '1rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {e.name}
-                  </span>
-                  {e.fields?.subtitle && (
-                    <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {e.fields.subtitle}
-                    </span>
-                  )}
-                </span>
-                {e.visibility === 'hidden' && (
-                  <span style={{ color: 'var(--text-dim)', flex: '0 0 auto' }} title="Hidden from players">
-                    <EyeOffIcon size={15} />
-                  </span>
-                )}
-              </button>
-            );
-          })}
         </div>
-        )}
-        </div>
-      )}
-    </div>
-  );
+      </section>
+    );
+  };
 
   const renderForm = () => {
     const proposing = mode === 'propose';
-    // A write member may not set `hidden` (owner-only); the owner gets all states.
-    // Both GM roles may set either state; non-GMs never reach this branch (the
-    // proposing path renders a note field instead of the visibility control).
-    const visChoices = VIS_ORDER;
+    const fields = catDef?.fields || [];
+    const setField = (k, v) => setDraft(d => ({ ...d, fields: { ...d.fields, [k]: v } }));
     return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-      <div style={eyebrow}>
-        {proposing ? `Suggest an edit — ${active?.name || ''}` : mode === 'create' ? `New ${catDef?.label || 'Entry'}` : 'Edit Entry'}
-      </div>
-      {proposing && (
-        <div style={{
-          color: 'var(--text-dim)', fontSize: '0.8rem', lineHeight: 1.5,
-          border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.6rem 0.75rem',
-        }}>
-          Your changes are <strong>submitted for review</strong>, not applied — a GM approves or
-          rejects them. The entry stays unchanged until then.
-        </div>
-      )}
-      <div>
-        <label style={labelStyle}>Name</label>
-        <input value={draft.name} onChange={e => setDraft(d => ({ ...d, name: e.target.value }))}
-          style={inputStyle} autoFocus placeholder="e.g. Waterdeep" />
-      </div>
-      {(catDef?.fields || []).map(f => (
-        <div key={f.key}>
-          <label style={labelStyle}>
-            {f.label}{f.fog ? '  ·  ||text|| = GM-only fog' : ''}
-          </label>
-          {f.type === 'textarea'
-            ? <WikiTextarea rows={8} value={draft.fields[f.key] || ''} names={entryNames}
-                onChange={val => setDraft(d => ({ ...d, fields: { ...d.fields, [f.key]: val } }))}
-                onUploadImage={
-                  // System entries have no per-entry asset store, so their images
-                  // go to the WORLD store — the same one the landing page uses.
-                  // Consequences, both acceptable: uploading is owner-only (that
-                  // route is `requireWorldOwner`, so a coGM would 403 — better to
-                  // hide the button than show one that fails), and the image is
-                  // managed in World settings → World files rather than swept when
-                  // the entry is deleted, exactly as a landing image behaves.
-                  // Upside: no entry id is needed, so images work while CREATING.
-                  tier === 'system'
-                    ? (isOwner ? uploadWorldImage : undefined)
-                    : (active && canEdit ? uploadImage : undefined)
-                }
-                allowExternalLink={allowExternal}
-                style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }} />
-            : f.type === 'calendar-date'
-            ? <CalendarDateField calendar={calendar} off={calHidden} value={draft.fields[f.key] || null}
-                onChange={val => setDraft(d => ({ ...d, fields: { ...d.fields, [f.key]: val } }))} />
-            : <input value={draft.fields[f.key] || ''}
-                onChange={e => setDraft(d => ({ ...d, fields: { ...d.fields, [f.key]: e.target.value } }))}
-                style={inputStyle} />}
-        </div>
-      ))}
-      {proposing ? (
-        <div>
-          <label style={labelStyle}>Note to the GM (optional)</label>
-          <textarea value={draft.note || ''} onChange={e => setDraft(d => ({ ...d, note: e.target.value }))}
-            rows={2} placeholder="Why this change?" style={{ ...inputStyle, resize: 'vertical' }} />
-        </div>
-      ) : (
-        <div>
-          <label style={labelStyle}>Visibility</label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-            {visChoices.map(v => {
-              const on = draft.visibility === v;
-              return (
-                <button key={v} type="button" onClick={() => setDraft(d => ({ ...d, visibility: v }))} style={{
-                  cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
-                  letterSpacing: '0.08em', textTransform: 'uppercase', padding: '0.3rem 0.6rem',
-                  borderRadius: '999px', whiteSpace: 'nowrap',
-                  color: on ? 'var(--bg-deep)' : VIS[v].color,
-                  background: on ? VIS[v].color : 'transparent',
-                  border: `1px solid ${VIS[v].color}`,
-                }}>
-                  {VIS[v].label}
-                </button>
-              );
-            })}
+      <div className="ck-w-form">
+        {mode === 'create' && pageHead(`New entry in ${catDef?.label || 'this category'}`)}
+        {proposing && pageHead('Suggest an edit', active?.name)}
+        {proposing && (
+          <div className="ck-w-hint" style={{ paddingTop: '.5rem' }}>
+            Your changes go to the GM to approve. The entry stays as it is until then.
           </div>
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.4rem' }}>
-            {VIS_HINT[draft.visibility] || ''}
-          </div>
-        </div>
-      )}
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <button className="btn-primary" onClick={save} disabled={!draft.name.trim() || busy}>
-          {busy ? (proposing ? 'Submitting…' : 'Saving…') : (proposing ? 'Submit suggestion' : 'Save')}
-        </button>
-        <button className="btn-ghost" onClick={() => { setMode('read'); if (!active && isPhone) setPane('list'); }} disabled={busy}>
-          Cancel
-        </button>
+        )}
+        <label className="ck-lbl" htmlFor="wd-name" style={mode === 'edit' ? undefined : { paddingTop: '1rem' }}>Name</label>
+        <label className="ck-field big">
+          <input id="wd-name" value={draft.name} autoFocus autoComplete="off" placeholder="Name"
+            onChange={e => setDraft(d => ({ ...d, name: e.target.value }))}
+            onKeyDown={e => { if (e.key === 'Enter') save(); }} />
+        </label>
+        {fields.map(f => {
+          const id = `wd-f-${f.key}`;
+          return (
+            <React.Fragment key={f.key}>
+              <label className="ck-lbl" htmlFor={id}>{f.label}</label>
+              {f.type === 'textarea'
+                ? <WikiTextarea id={id} rows={8} value={draft.fields[f.key] || ''} names={entryNames}
+                    onChange={val => setField(f.key, val)} allowFog={!!f.fog}
+                    onUploadImage={
+                      // System entries have no per-entry asset store, so their images
+                      // go to the WORLD store — the same one the landing page uses.
+                      // Uploading there is owner-only (requireWorldOwner), so a coGM
+                      // gets no button rather than one that fails. Lore entries need
+                      // an id first, so the button appears once the entry exists.
+                      tier === 'system'
+                        ? (isOwner ? uploadWorldImage : undefined)
+                        : (active && canEdit && mode !== 'create' ? uploadImage : undefined)
+                    }
+                    allowExternalLink={allowExternal} />
+                : f.type === 'calendar-date'
+                ? <CalendarDateField calendar={calendar} off={calHidden} value={draft.fields[f.key] || null}
+                    onChange={val => setField(f.key, val)} />
+                : <label className="ck-field"><input id={id} value={draft.fields[f.key] || ''}
+                    onChange={e => setField(f.key, e.target.value)} /></label>}
+            </React.Fragment>
+          );
+        })}
+        {fields.some(f => f.type === 'textarea' && f.fog) && fogHint}
+        {proposing ? (
+          <>
+            <label className="ck-lbl" htmlFor="wd-note">Note to the GM</label>
+            <textarea id="wd-note" className="ck-w-input" rows={2} value={draft.note || ''} placeholder="Why this change? (optional)"
+              onChange={e => setDraft(d => ({ ...d, note: e.target.value }))} />
+          </>
+        ) : (
+          <>
+            <div className="ck-lbl">Who can read it</div>
+            <VisibilitySwitch value={draft.visibility} onChange={v => setDraft(d => ({ ...d, visibility: v }))} />
+            <div className="ck-w-hint">{VIS_HINT[draft.visibility] || ''}</div>
+          </>
+        )}
+        {formFoot(cancelEntryForm, save, {
+          saving: busy, disabled: !draft.name.trim(),
+          label: proposing ? 'Send suggestion' : 'Save', savingLabel: proposing ? 'Sending…' : 'Saving…',
+        })}
       </div>
-    </div>
     );
   };
 
-  // The world landing "home": a read view (title + rendered Markdown, with fog
-  // chips, [[wiki]] links and app-origin inline images all handled by the SAME
-  // LoreMarkdown as lore bodies) plus an Option-A edit form — one fog-enabled
-  // WikiTextarea whose IMG button uploads to the WORLD asset store. No history
-  // (the landing isn't a lore entry). Owner-only, like everything on this page.
+  // The world's welcome page (§4k): GM-authored markdown with fog, [[links]] and
+  // world-store images, all through the same LoreMarkdown as entries. No history
+  // (it isn't a lore entry). World files are listed here for the owner.
   const renderLanding = () => {
     if (landingMode === 'edit' && canEdit) {
       return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div style={eyebrow}>Edit Home</div>
-          <div>
-            <label style={labelStyle}>Landing page  ·  ||text|| = GM-only fog</label>
-            <WikiTextarea rows={16} value={landingDraft} names={entryNames}
-              onChange={setLandingDraft}
-              onUploadImage={uploadWorldImage}
-              allowExternalLink={allowExternal}
-              style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }} />
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button className="btn-primary" onClick={saveLanding} disabled={busy}>
-              {busy ? 'Saving…' : 'Save'}
-            </button>
-            <button className="btn-ghost" onClick={() => setLandingMode('read')} disabled={busy}>Cancel</button>
-          </div>
+        <div className="ck-w-form">
+          {pageHead('Welcome page')}
+          <label className="ck-lbl" htmlFor="wd-landing" style={{ paddingTop: '1rem' }}>Text</label>
+          <WikiTextarea id="wd-landing" rows={16} value={landingDraft} names={entryNames}
+            onChange={setLandingDraft} onUploadImage={uploadWorldImage} allowExternalLink={allowExternal} />
+          {fogHint}
+          {formFoot(() => setLandingMode('read'), saveLanding, { saving: busy })}
         </div>
       );
     }
     const body = world?.landing || '';
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem' }}>
-          <h2 style={{ fontSize: '1.6rem', color: 'var(--text-accent)', letterSpacing: '0.03em', lineHeight: 1.15, minWidth: 0 }}>
-            {world ? world.name : ''}
-          </h2>
-          {canEdit && (
-            <button className="btn-primary" style={{ flex: '0 0 auto' }} onClick={startEditLanding}>Edit</button>
-          )}
-        </div>
+      <>
+        {pageHead(world ? world.name : '', null, (canEdit || isOwner) && (
+          <>
+            {canEdit && editBtn(startEditLanding)}
+            {isOwner && (
+              <ActionMenu ariaLabel="More actions" items={[
+                { label: 'Add file', icon: FileIcon, onClick: () => worldFileRef.current?.click() },
+              ]} />
+            )}
+          </>
+        ))}
+        {isOwner && (
+          <input ref={worldFileRef} type="file" style={{ display: 'none' }}
+            onChange={e => { const f = e.target.files?.[0]; if (worldFileRef.current) worldFileRef.current.value = ''; if (f) uploadWorldFile(f); }} />
+        )}
+        <div style={{ height: '1rem' }} />
         {body
           ? <LoreMarkdown text={body} resolve={resolveLink} onLink={goToEntry} allowExternal={allowExternal} srcMap={mapSrc} />
-          : <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem', lineHeight: 1.5 }}>
-              {canEdit
-                ? <>No landing page yet. Click <strong>Edit</strong> to write one — Markdown, <code>||fog||</code>, <code>[[wiki links]]</code>, and uploaded images all work.</>
-                : 'No landing page yet.'}
+          : <div className="ck-w-quiet">
+              {canEdit ? 'Nothing here yet. Use Edit to write a welcome page for this world.' : 'Nothing here yet.'}
             </div>}
-
-        {/* World-level assets. The manage panel (upload/remove) is owner-only
-            (§4.8); a member sees landing images inline in the body above, not this
-            management list. */}
-        {isOwner && (
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.75rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-            <div style={eyebrow}>World files · {worldAssets.length}</div>
-            <input ref={worldFileRef} type="file" style={{ display: 'none' }}
-              onChange={e => { const f = e.target.files?.[0]; if (worldFileRef.current) worldFileRef.current.value = ''; if (f) uploadWorldFile(f); }} />
-            <button className="btn-ghost" style={{ padding: '0.25rem 0.5rem' }}
-              onClick={() => worldFileRef.current && worldFileRef.current.click()}>+ Add file</button>
-          </div>
-          {worldAssets.length === 0 && (
-            <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>No files uploaded.</div>
-          )}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-            {worldAssets.map(a => (
-              <div key={a.key} style={{
-                display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.4rem 0.55rem',
-                border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)',
-              }}>
-                {a.isImage
-                  ? <img src={a.url} alt="" style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: '2px', flex: '0 0 auto' }} />
-                  : <span style={{ color: 'var(--text-dim)', flex: '0 0 auto' }}><FileIcon size={18} /></span>}
-                <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-                  <a href={a.url} target="_blank" rel="noopener noreferrer" style={{
-                    display: 'block', color: 'var(--text-accent)', fontSize: '0.9rem',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  }}>{a.name}</a>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)' }}>
-                    {(a.ext || '').toUpperCase()} · {humanSize(a.size || 0)}
-                  </div>
-                </div>
-                <button className="btn-ghost" style={{ padding: '0.2rem 0.45rem', fontSize: '0.7rem', color: 'var(--danger)', flex: '0 0 auto' }}
-                  onClick={() => removeWorldAsset(a.key)}>Remove</button>
-              </div>
-            ))}
-          </div>
-        </div>
+        {isOwner && worldAssets.length > 0 && (
+          <>
+            <h3 className="ck-w-h3">World files<span className="n">{worldAssets.length}</span></h3>
+            {worldAssets.map(a => <FileRow key={a.key} a={a} onRemove={() => removeWorldAsset(a)} />)}
+          </>
         )}
-      </div>
+      </>
     );
   };
 
-  // The campaign overview. Everything here is either config the GM already set or
-  // DERIVED at read (roster, counts) — nothing on this panel is stored twice, the
-  // same reason autosave re-reads `shares` from disk.
-  //
-  // The payload is already role-filtered by the server: a player's copy has no
-  // joinCode and no ||fog|| in the prose. This component therefore does NOT branch
-  // on permissions for content — it only hides GM-only CHROME (the join code row,
-  // the edit affordance), and it decides that from `campaignData.role`, the role
-  // the server echoed back, never from a client-side guess.
+  // The campaign overview. Everything here is either config the GM set or
+  // DERIVED at read (roster, counts). The payload is already role-filtered by
+  // the server (no joinCode or fog for a player), so this only hides GM CHROME,
+  // decided from `campaignData.role`, never a client guess.
   const renderCampaign = () => {
-    if (campaignBusy && !campaignData) {
-      return <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem', padding: '3rem 1rem', textAlign: 'center' }}>Loading…</div>;
-    }
-    if (!campaignData) {
-      return (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem', padding: '3rem 1rem', textAlign: 'center' }}>
-          This campaign isn't available to you.
-        </div>
-      );
-    }
-    const c       = campaignData;
+    if (campaignBusy && !campaignData) return <div className="ck-w-quiet">Loading…</div>;
+    if (!campaignData) return <div className="ck-w-quiet">This campaign isn't available to you.</div>;
+    const c = campaignData;
     const isCampGM = c.role === 'owner';
-    const d       = c.derived || {};
-
-    // --- edit mode ---------------------------------------------------------
-    // Reuses WikiTextarea so [[ autocompletes against the world's entry names —
-    // a premise that links its locations is the whole point of keeping campaigns
-    // inside the world. No image upload here: these are short prose fields, and
-    // the world asset store is scoped to lore entries and the landing page.
-    if (campDraft && isCampGM) {
-      const field = (label, key, hint, rows) => (
-        <div>
-          <label style={labelStyle}>{label}  ·  ||text|| = GM-only fog</label>
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.75rem', marginBottom: '0.3rem' }}>{hint}</div>
-          <WikiTextarea rows={rows} value={campDraft[key]} names={entryNames}
-            onChange={v => setCampDraft(dr => ({ ...dr, [key]: v }))}
-            allowExternalLink={allowExternal}
-            style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }} />
-        </div>
-      );
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div style={eyebrow}>Edit · {c.name}</div>
-          {field('Premise', 'premise',
-            'What this campaign is about, in two or three sentences. Rarely changes.', 4)}
-          {field('Situation', 'situation',
-            'Where the party is and what is imminent — the ninety-second pre-session read.', 6)}
-          {field('Threads', 'threads',
-            'Open hooks, unresolved questions, promises you made. A list that grows.', 10)}
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button className="btn-primary" onClick={saveCampaign} disabled={campSaving}>
-              {campSaving ? 'Saving…' : 'Save'}
-            </button>
-            <button className="btn-ghost" onClick={() => setCampDraft(null)} disabled={campSaving}>Cancel</button>
-          </div>
-        </div>
-      );
-    }
-
-    const stat = (label, value) => (
-      <div style={{ minWidth: 0 }}>
-        <div style={eyebrow}>{label}</div>
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>{value}</div>
-      </div>
-    );
-
-    const prose = (label, key, hint) => {
-      const text = c[key];
-      if (!text) {
-        // Empty fields are shown to the GM as a prompt (with the hint that the
-        // edit form repeats) and hidden entirely from players — a player should
-        // not see three empty headings.
-        return isCampGM ? (
-          <div>
-            <div style={eyebrow}>{label}</div>
-            <button type="button" onClick={startCampaignEdit}
-              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left',
-                color: 'var(--text-dim)', fontSize: '0.85rem', fontStyle: 'italic', fontFamily: 'var(--font-body)' }}>
-              {hint}
-            </button>
-          </div>
-        ) : null;
-      }
-      return (
-        <div>
-          <div style={eyebrow}>{label}</div>
-          <LoreMarkdown text={text} resolve={resolveLink} onLink={goToEntry} allowExternal={allowExternal} srcMap={mapSrc} />
-        </div>
-      );
+    const d = c.derived || {};
+    const HINTS = {
+      premise:   'What this campaign is about, in two or three sentences.',
+      situation: 'Where the party is and what is about to happen.',
+      threads:   'Open hooks, unanswered questions, promises you made.',
     };
 
+    if (campDraft && isCampGM) {
+      const field = (label, key, rows) => (
+        <>
+          <label className="ck-lbl" htmlFor={`cp-${key}`}>{label}</label>
+          <WikiTextarea id={`cp-${key}`} rows={rows} value={campDraft[key]} names={entryNames} placeholder={HINTS[key]}
+            onChange={v => setCampDraft(dr => ({ ...dr, [key]: v }))} allowExternalLink={allowExternal} />
+        </>
+      );
+      return (
+        <div className="ck-w-form">
+          {pageHead(c.name)}
+          <div style={{ height: '.5rem' }} />
+          {field('Premise', 'premise', 4)}
+          {field('Situation', 'situation', 6)}
+          {field('Threads', 'threads', 10)}
+          {fogHint}
+          {formFoot(() => setCampDraft(null), saveCampaign, { saving: campSaving })}
+        </div>
+      );
+    }
+
+    const prose = (label, key) => {
+      const text = c[key];
+      if (!text && !isCampGM) return null;   // a player shouldn't see empty headings
+      return (
+        <>
+          <h3 className="ck-w-h3">{label}</h3>
+          {text
+            ? <LoreMarkdown text={text} resolve={resolveLink} onLink={goToEntry} allowExternal={allowExternal} srcMap={mapSrc} />
+            : <button type="button" className="ck-w-quiet" onClick={startCampaignEdit}>{HINTS[key]}</button>}
+        </>
+      );
+    };
+    const copyCode = () => {
+      try { navigator.clipboard?.writeText(c.joinCode); showNote(`Copied ${c.joinCode}`); } catch { /* no clipboard */ }
+    };
+    const sub = [c.sheetName, c.status === 'archived' ? 'Archived' : null].filter(Boolean).join(', ');
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem' }}>
-          <div style={{ minWidth: 0 }}>
-          <div style={eyebrow}>Campaign</div>
-          <div style={{ fontFamily: 'var(--font-body)', fontSize: '1.5rem', color: 'var(--text-accent)', lineHeight: 1.2 }}>
-            {c.name}
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginTop: '0.3rem', flexWrap: 'wrap' }}>
-            {c.sheetName && (
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', letterSpacing: '0.08em',
-                textTransform: 'uppercase', color: 'var(--text-dim)' }}>{c.sheetName}</span>
-            )}
-            {c.status === 'archived' && (
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', letterSpacing: '0.08em',
-                textTransform: 'uppercase', padding: '0.15rem 0.5rem', borderRadius: '999px',
-                color: 'var(--neutral)', border: '1px solid var(--neutral)' }}>Archived</span>
-            )}
-          </div>
-          </div>
-          {isCampGM && (
-            <button className="btn-ghost" onClick={startCampaignEdit} style={{ flex: '0 0 auto' }}>Edit</button>
+      <>
+        {pageHead(c.name, sub || null, isCampGM && editBtn(startCampaignEdit))}
+        <div className="ck-w-meta">
+          <span>{plural(d.sessionCount || 0, 'session')}</span>
+          {d.lastPlayed && <span>Last played {realDate(d.lastPlayed)}</span>}
+          <span>{plural(d.characterCount || 0, 'character')}</span>
+          {/* The join code is a bearer credential; the server never sends it to a player. */}
+          {isCampGM && c.joinCode && (
+            <button type="button" className="ck-code" onClick={copyCode} title="Copy join code">
+              {c.joinCode}<CopyIcon size={14} />
+            </button>
           )}
         </div>
-
-        {/* Derived strip. sessionCount/lastPlayed are 0/null until Wave B — shown
-            now so the panel does not change shape when sessions land. */}
-        <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap',
-          borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)', padding: '0.7rem 0' }}>
-          {stat('Sessions', d.sessionCount || 0)}
-          {stat('Last played', d.lastPlayed || '—')}
-          {stat('Characters', d.characterCount || 0)}
-        </div>
-
-        {prose('Premise',   'premise',   'What this campaign is about, in two or three sentences.')}
-        {prose('Situation', 'situation', 'Where the party is and what is imminent — the ninety-second pre-session read.')}
-        {prose('Threads',   'threads',   'Open hooks, unresolved questions, promises you made.')}
-
+        {prose('Premise', 'premise')}
+        {prose('Situation', 'situation')}
+        {prose('Threads', 'threads')}
         {Array.isArray(d.roster) && d.roster.length > 0 && (
-          <div>
-            <div style={eyebrow}>Party</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+          <>
+            <h3 className="ck-w-h3">Party</h3>
+            <div className="ck-rows">
               {d.roster.map((ch, i) => (
-                <div key={ch.id || `${ch.name}-${i}`} style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem' }}>
-                  {ch.name}
-                  {/* owner usernames only exist in a GM payload — the server strips
-                      them for players, so this renders nothing for them. */}
-                  {ch.owner && <span style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}> · {ch.owner}</span>}
+                <div key={ch.id || `${ch.name}-${i}`} className="ck-row plain">
+                  <div className="ck-pic">{(ch.name || '?').slice(0, 1).toUpperCase()}</div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="ck-name body">{ch.name}</div>
+                    {/* owner usernames only exist in a GM payload */}
+                    {ch.owner && <div className="ck-meta"><span><span className="t">{ch.owner}</span></span></div>}
+                  </div>
+                  <div />
                 </div>
               ))}
             </div>
+          </>
+        )}
+      </>
+    );
+  };
+
+  // One lore or rules entry.
+  const renderEntry = () => {
+    const def = catDef;
+    // Short one-line fields (a statblock's Pace / Parry …) sit side by side;
+    // prose fields get a block each. Runs of short fields group together so the
+    // declaration order (the rulebook's order) is kept.
+    const shown = (def?.fields || []).filter(f => f.key !== 'subtitle' && active.fields?.[f.key]);
+    const groups = [];
+    shown.forEach(f => {
+      const compact = f.type !== 'textarea';
+      const last = groups[groups.length - 1];
+      if (compact && last?.compact) last.fields.push(f);
+      else groups.push({ compact, fields: [f] });
+    });
+    const canDelete = tier === 'lore' ? canEdit : isOwner;   // sysref DELETE is owner-only server-side
+    const menu = [];
+    if (canEdit && tier === 'lore') {
+      menu.push({ label: 'Version history', icon: ClockIcon, onClick: () => openHistory(active) });
+      menu.push({ label: 'Add file', icon: FileIcon, onClick: () => attachInputRef.current?.click() });
+    }
+    if (canDelete) {
+      if (menu.length) menu.push({ divider: true });
+      menu.push({ label: 'Delete entry', icon: TrashIcon, danger: true, onClick: () => remove(active) });
+    }
+
+    // Files not already shown inline in the text (derived live, so removing the
+    // inline image makes its file show here again).
+    const bodyText = Object.values(active.fields || {}).filter(v => typeof v === 'string').join('\n');
+    const usedInline = (a) => (a.url && bodyText.includes(a.url)) || (a.key && bodyText.includes(a.key));
+    const shownAssets = canEdit && tier === 'lore' ? assets.filter(a => !usedInline(a)) : [];
+    const STATUS = { pending: 'Waiting for the GM', approved: 'Approved', rejected: 'Not used' };
+
+    return (
+      <>
+        {pageHead(active.name, active.fields?.subtitle || null, (canEdit || (canPropose && tier === 'lore') || menu.length > 0) && (
+          <>
+            {canEdit && editBtn(() => startEdit(active))}
+            {canPropose && tier === 'lore' && editBtn(() => startPropose(active), 'Suggest an edit')}
+            {menu.length > 0 && <ActionMenu ariaLabel="More actions" items={menu} />}
+          </>
+        ))}
+        {canEdit && tier === 'lore' && (
+          <input ref={attachInputRef} type="file" style={{ display: 'none' }}
+            onChange={e => { const f = e.target.files?.[0]; if (attachInputRef.current) attachInputRef.current.value = ''; if (f) uploadAsset(f); }} />
+        )}
+        {(canEdit || tier === 'system') ? (
+          <div className="ck-w-meta">
+            {canEdit && <VisibilityPill value={active.visibility} />}
+            {tier === 'system' && <span>{def?.label}</span>}
           </div>
+        ) : <div style={{ height: '1rem' }} />}
+        {groups.map((g, gi) => {
+          if (!g.compact) {
+            const f = g.fields[0];
+            return (
+              <React.Fragment key={f.key}>
+                {!['body', 'description'].includes(f.key) && <h3 className="ck-w-h3">{f.label}</h3>}
+                <LoreMarkdown text={active.fields[f.key]} resolve={resolveLink} onLink={goToEntry} srcMap={mapSrc}
+                  allowExternal={allowExternal}
+                  onEditImage={canEdit ? ((pos, alt, src, dir) => applyImageDirective(f.key, pos, alt, src, dir)) : undefined} />
+              </React.Fragment>
+            );
+          }
+          return (
+            <dl key={`strip-${gi}`} className="ck-w-stats">
+              {g.fields.map(f => (
+                <div key={f.key}>
+                  <dt>{f.label}</dt>
+                  <dd>{f.type === 'calendar-date' ? formatDate(calendar, active.fields[f.key]) : active.fields[f.key]}</dd>
+                </div>
+              ))}
+            </dl>
+          );
+        })}
+        {shown.length === 0 && <div className="ck-w-quiet">Nothing written yet.</div>}
+
+        {shownAssets.length > 0 && (
+          <>
+            <h3 className="ck-w-h3">Files<span className="n">{shownAssets.length}</span></h3>
+            {shownAssets.map(a => <FileRow key={a.key} a={a} onRemove={() => removeAsset(a)} />)}
+          </>
         )}
 
-        {/* Join code: GM-only chrome. It is a bearer credential — anyone holding it
-            can attach a character — and the server never sends it to a player. */}
-        {isCampGM && c.joinCode && (
-          <div>
-            <div style={eyebrow}>Join code</div>
-            <button type="button"
-              onClick={() => { try { navigator.clipboard?.writeText(c.joinCode); } catch { /* no clipboard */ } }}
-              title="Copy join code"
-              style={{
-                fontFamily: 'var(--font-mono)', fontSize: '1rem', letterSpacing: '0.15em',
-                background: 'var(--bg-raised)', border: '1px solid var(--border)',
-                color: 'var(--text-accent)', padding: '0.4rem 0.8rem', cursor: 'pointer',
-              }}>
-              {c.joinCode}
-            </button>
-          </div>
+        {/* A propose member's own suggestions for this entry, with status. */}
+        {canPropose && tier === 'lore' && myProposals.length > 0 && (
+          <>
+            <h3 className="ck-w-h3">Your suggestions<span className="n">{myProposals.length}</span></h3>
+            {myProposals.slice().reverse().map(p => (
+              <div key={p.id} className="ck-w-file">
+                <div className="tx">
+                  <div>{p.note || 'No note'}</div>
+                  <div className="sz">{realDate(new Date(p.proposedAt).toISOString())}</div>
+                </div>
+                <span className="ck-badge">{STATUS[p.status] || p.status}</span>
+              </div>
+            ))}
+          </>
         )}
-      </div>
+      </>
     );
   };
 
   const renderReader = () => {
-    if (activeCampaign) return renderCampaignPane();
+    if (activeCampaign) return sessionDraft ? renderSessionForm() : activeSession ? renderSessionDetail() : renderCampaign();
     if (calendarOpen) return renderWorldCalendarPane();
     if (showHome) return renderLanding();
     if (mode === 'edit' || mode === 'create' || mode === 'propose') return renderForm();
     if (!active) {
       return (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem', textAlign: 'center', padding: '3rem 1rem' }}>
-          Select an entry, or create one.
+        <div className="ck-w-quiet">
+          {filtered.length ? 'Pick an entry on the left.' : canEdit ? 'Nothing here yet. Use + to add the first one.' : 'Nothing here yet.'}
         </div>
       );
     }
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
-          <div style={{ minWidth: 0 }}>
-            <h2 style={{ fontSize: '1.5rem', color: 'var(--text-accent)', letterSpacing: '0.03em', lineHeight: 1.15 }}>
-              {active.name}
-            </h2>
-            {active.fields?.subtitle && (
-              <div style={{ color: 'var(--text-dim)', fontStyle: 'italic', marginTop: '0.15rem' }}>
-                {active.fields.subtitle}
-              </div>
-            )}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flex: '0 0 auto' }}>
-            <VisibilityPill value={active.visibility} />
-            {/* Wave C: the system tier has no history sidecar (slice 1 deferred
-                it), so the clock is lore-only rather than a button that 404s. */}
-            {canEdit && tier === 'lore' && (
-              <button type="button" onClick={() => openHistory(active)} className="btn-ghost"
-                style={{ padding: 0, width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} title="Version history">
-                <ClockIcon size={15} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Category-defined fields, excluding subtitle (shown above). Fogged
-            fields go through BodyText (fog chips + [[wiki]] links); plain ones
-            render as escaped text. */}
-        {/* Short scalar fields (a statblock's Damage / Range / AP / Cost …) are
-            grouped into a wrapping strip instead of one full-width label+value
-            stack each — a dozen one-word stats used a dozen rows of vertical
-            space. Prose fields still get their own full-width block. Runs of
-            consecutive compact fields group together, so declaration order (the
-            rulebook's order) is preserved. */}
-        {(() => {
-          const shown = (catDef?.fields || [])
-            .filter(f => f.key !== 'subtitle' && active.fields?.[f.key]);
-          const groups = [];
-          shown.forEach(f => {
-            const compact = f.type !== 'textarea';
-            const last = groups[groups.length - 1];
-            if (compact && last?.compact) last.fields.push(f);
-            else groups.push({ compact, fields: [f] });
-          });
-          return groups.map((g, gi) => {
-            if (!g.compact) {
-              const f = g.fields[0];
-              return (
-                <div key={f.key}>
-                  <div style={{ ...eyebrow, marginBottom: '0.3rem' }}>{f.label}</div>
-                  <LoreMarkdown text={active.fields[f.key]} resolve={resolveLink} onLink={goToEntry} srcMap={mapSrc}
-                    allowExternal={allowExternal}
-                    onEditImage={canEdit ? ((pos, alt, src, dir) => applyImageDirective(f.key, pos, alt, src, dir)) : undefined} />
-                </div>
-              );
-            }
-            return (
-              <div key={`strip-${gi}`} style={{
-                display: 'flex', flexWrap: 'wrap', columnGap: '1.4rem', rowGap: '0.5rem',
-                padding: '0.5rem 0.7rem', background: 'var(--bg-raised)',
-                border: '1px solid var(--border)', borderRadius: '2px',
-              }}>
-                {g.fields.map(f => {
-                  const val = active.fields[f.key];
-                  return (
-                    <div key={f.key} style={{ minWidth: 0 }}>
-                      <div style={{ ...eyebrow, fontSize: '0.6rem' }}>{f.label}</div>
-                      <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.3, color: 'var(--text-primary)', fontSize: '0.9rem' }}>
-                        {f.type === 'calendar-date' ? formatDate(calendar, val) : val}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          });
-        })()}
-
-        {/* Attachments — the manage/delete panel is owner-only (§4.8). Inline
-            images embedded in the body above already render for members; this
-            list is management. §4.10: (a) tighter/denser layout; (b) an asset that
-            is ALREADY referenced inline (its URL or bare key appears in any field
-            text) is hidden here — deriving it from the live field values means
-            deleting the inline reference makes the asset reappear automatically,
-            with no persisted flag. */}
-        {canEdit && tier === 'lore' && (() => {
-          const bodyText = Object.values(active.fields || {})
-            .filter(v => typeof v === 'string').join('\n');
-          const usedInline = (a) =>
-            (a.url && bodyText.includes(a.url)) || (a.key && bodyText.includes(a.key));
-          const shownAssets = assets.filter(a => !usedInline(a));
-          const inlineCount = assets.length - shownAssets.length;
-          return (
-          <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.6rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-              <div style={eyebrow}>Attachments · {shownAssets.length}</div>
-              <input ref={attachInputRef} type="file" style={{ display: 'none' }}
-                onChange={e => { const f = e.target.files?.[0]; if (attachInputRef.current) attachInputRef.current.value = ''; if (f) uploadAsset(f); }} />
-              <button className="btn-ghost" style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem', minHeight: 28 }}
-                onClick={() => attachInputRef.current && attachInputRef.current.click()}>+ Add file</button>
-            </div>
-            {shownAssets.length === 0 && (
-              <div style={{ color: 'var(--text-dim)', fontSize: '0.78rem' }}>
-                {assets.length === 0 ? 'No files attached.'
-                  : `No unused files — ${inlineCount} shown inline in the text.`}
-              </div>
-            )}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-              {shownAssets.map(a => (
-                <div key={a.key} style={{
-                  display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.25rem 0.4rem',
-                  border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)',
-                }}>
-                  {a.isImage
-                    ? <img src={a.url} alt="" style={{ width: 26, height: 26, objectFit: 'cover', borderRadius: '2px', flex: '0 0 auto' }} />
-                    : <span style={{ color: 'var(--text-dim)', flex: '0 0 auto' }}><FileIcon size={15} /></span>}
-                  <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-                    <a href={a.url} target="_blank" rel="noopener noreferrer" style={{
-                      display: 'block', color: 'var(--text-accent)', fontSize: '0.82rem',
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }}>{a.name}</a>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.55rem', color: 'var(--text-dim)' }}>
-                      {(a.ext || '').toUpperCase()} · {humanSize(a.size || 0)}
-                    </div>
-                  </div>
-                  <button className="btn-ghost" style={{ padding: '0.15rem 0.4rem', fontSize: '0.66rem', color: 'var(--danger)', flex: '0 0 auto', minHeight: 28 }}
-                    onClick={() => removeAsset(a.key)}>Remove</button>
-                </div>
-              ))}
-            </div>
-          </div>
-          );
-        })()}
-
-        {/* §4.9 action row: write/owner get direct Edit (owner also Delete);
-            a propose member gets "Suggest an edit" instead. §4.10: denser buttons
-            (smaller padding/type, but a ~32px touch target kept). */}
-        {(canEdit || (canPropose && tier === 'lore')) && (
-          <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.5rem' }}>
-            {canEdit && <button className="btn-primary" style={denseBtn} onClick={() => startEdit(active)}>Edit</button>}
-            {/* Deleting a system entry is owner-only server-side (requireWorldOwner)
-                and there's no history to restore from on that tier, so a coGM
-                isn't shown a button that would 403. */}
-            {(tier === 'lore' ? canEdit : isOwner) &&
-              <button className="btn-danger" style={denseBtn} onClick={() => remove(active)}>Delete</button>}
-            {canPropose && tier === 'lore' &&
-              <button className="btn-primary" style={denseBtn} onClick={() => startPropose(active)}>Suggest an edit</button>}
-          </div>
-        )}
-
-        {/* A propose member's own suggestions for this entry, with status. */}
-        {canPropose && tier === 'lore' && myProposals.length > 0 && (
-          <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.75rem' }}>
-            <div style={{ ...eyebrow, marginBottom: '0.4rem' }}>Your suggestions · {myProposals.length}</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-              {myProposals.slice().reverse().map(p => (
-                <div key={p.id} style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
-                  padding: '0.4rem 0.55rem', border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)',
-                }}>
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)' }}>
-                    {new Date(p.proposedAt).toLocaleDateString()}{p.note ? ` · ${p.note}` : ''}
-                  </span>
-                  <span style={{
-                    fontFamily: 'var(--font-mono)', fontSize: '0.6rem', letterSpacing: '0.06em',
-                    textTransform: 'uppercase', padding: '0.15rem 0.5rem', borderRadius: '999px', whiteSpace: 'nowrap',
-                    color: p.status === 'approved' ? 'var(--positive)' : p.status === 'rejected' ? 'var(--danger)' : 'var(--neutral)',
-                    border: `1px solid ${p.status === 'approved' ? 'var(--positive)' : p.status === 'rejected' ? 'var(--danger)' : 'var(--neutral)'}`,
-                  }}>{p.status}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-    );
+    return renderEntry();
   };
 
-  // ---- history modal ---------------------------------------------------------
-  // §4.10: shared modal shell — header fixed, only the body scrolls (no
-  // double-scroll on long histories).
+  // ---- version history -------------------------------------------------------
   const historyModal = historyFor && (
-    <div onClick={() => setHistoryFor(null)} className="keep-modal-overlay">
-      <div onClick={e => e.stopPropagation()} className="keep-modal" style={{ maxWidth: 640 }}>
-        <div className="keep-modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem 1.25rem', borderBottom: '1px solid var(--border)' }}>
-          <div style={eyebrow}>History · {historyFor.name}</div>
-          <button className="btn-ghost" onClick={() => setHistoryFor(null)}>Close</button>
-        </div>
-        <div className="keep-modal-body" style={{ padding: '1.25rem' }}>
-        {versions.length === 0 && (
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>No prior versions — history is captured from the first edit.</div>
-        )}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-          {versions.map((v, i) => (
-            <div key={i} style={{ border: '1px solid var(--border)', borderRadius: '2px', background: 'var(--bg-raised)', padding: '0.6rem 0.75rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ color: 'var(--text-accent)', fontSize: '0.95rem' }}>{v.body?.name || '(untitled)'}</div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)' }}>
-                    {new Date(v.savedAt).toLocaleString()} · {v.savedBy} · {v.reason}
+    <Dialog title="Version history" sub={historyFor.name} size="md" onClose={() => setHistoryFor(null)}>
+      {versions.length === 0 && (
+        <div className="ck-quiet">No earlier versions yet. One is kept each time the entry is saved.</div>
+      )}
+      <div className="ck-w-rows">
+        {versions.map((v, i) => {
+          const open = preview?.index === i;
+          return (
+            <div key={i} style={{ padding: '.35rem .5rem', borderRadius: 12, background: open ? 'var(--plate)' : undefined }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem' }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ color: 'var(--text-primary)' }}>{v.body?.name || 'Untitled'}</div>
+                  <div style={{ color: 'var(--text-dim)', fontSize: '.85rem' }}>
+                    {new Date(v.savedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                    {v.savedBy ? `, ${v.savedBy}` : ''}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: '0.4rem', flex: '0 0 auto' }}>
-                  <button className="btn-ghost" style={{ padding: '0.25rem 0.5rem' }}
-                    onClick={() => setPreview(preview?.index === i ? null : { index: i, body: v.body })}>
-                    {preview?.index === i ? 'Hide' : 'Preview'}
-                  </button>
-                  <button className="btn-primary" style={{ padding: '0.25rem 0.5rem' }} onClick={() => restore(i)}>Restore</button>
-                </div>
+                <button type="button" className="ck-ghost" aria-expanded={open}
+                  onClick={() => setPreview(open ? null : { index: i, body: v.body })}>{open ? 'Hide' : 'Look'}</button>
+                <button type="button" className="ck-ghost" onClick={() => restore(i)}>Restore</button>
               </div>
-              {preview?.index === i && (
-                <div style={{ marginTop: '0.6rem', borderTop: '1px solid var(--border)', paddingTop: '0.6rem' }}>
-                  {v.body?.fields?.subtitle && (
-                    <div style={{ color: 'var(--text-dim)', fontStyle: 'italic', marginBottom: '0.3rem' }}>{v.body.fields.subtitle}</div>
-                  )}
-                  {/* Preview is inert: links render styled but not tappable (no resolve/onLink). */}
+              {open && (
+                <div style={{ padding: '.6rem 0 .4rem' }}>
+                  {v.body?.fields?.subtitle && <div style={{ color: 'var(--text-secondary)', marginBottom: '.3rem' }}>{v.body.fields.subtitle}</div>}
+                  {/* Preview is inert: links render styled but not tappable. */}
                   {v.body?.fields?.body && <LoreMarkdown text={v.body.fields.body} allowExternal={allowExternal} />}
-                  <div style={{ marginTop: '0.4rem' }}><VisibilityPill value={v.body?.visibility} /></div>
+                  <div style={{ marginTop: '.5rem' }}><VisibilityPill value={v.body?.visibility} /></div>
                 </div>
               )}
             </div>
-          ))}
-        </div>
-        </div>
+          );
+        })}
       </div>
-    </div>
+    </Dialog>
   );
 
   // ---- world settings modal (§4.7b) ------------------------------------------
-  // One modal for General / Access & members / Categories / Broken links. It
-  // self-fetches each section; onSaved lets us adopt a General (name/backdrop) or
-  // Categories (rename/hide) change here. onNavigateEntry wires the broken-links
-  // refs back to entry navigation (goToEntry), the one thing the reusable modal
-  // can't do on its own.
-  // Re-fetch the world's resolved calendar (own override → pack template → null)
-  // and adopt it into `calendar` — the World Calendar pane, the per-category
-  // Timeline toggle, and every calendar-date field all read from this one piece
-  // of state, so refreshing it here is enough to make all of them current.
+  // Re-fetch the world's resolved calendar (own override → pack template → null).
   const refreshCalendar = () => {
     api.getWorldCalendar(worldId)
       .then(cal => {
@@ -3420,34 +2890,27 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
       initialSection={settingsSection}
       onClose={() => {
         setSettingsOpen(false);
-        // Belt-and-braces: the Calendar section's own onSaved already keeps
-        // `calendar` current live, but re-fetching on close catches anything
-        // that changed the resolved calendar without going through onSaved
+        // Catch anything that changed the resolved calendar without onSaved
         // (e.g. a pack swap in General) so the open view is never stale.
         refreshCalendar();
       }}
       onNavigateEntry={goToEntry}
       onSaved={(payload) => {
-        if (payload?.world) setWorld(payload.world);
+        if (payload?.world) setWorld(w => ({ ...payload.world, role: payload.world.role || w?.role }));
         if (payload?.categories) applyCategoryConfig(payload.categories);
         if (payload?.calendar !== undefined) setCalendar(payload.calendar);
-        // §4.9: approving a proposal edited an entry — refresh the lists (and the
-        // open entry, if it's the one that changed) so the applied change shows.
-        // Wave C: the General section can re-stamp the world's system, which
-        // changes the whole System rail section and the [[sys:…]] pool.
+        // Wave C: General can re-stamp the world's system, which changes the
+        // whole Rules section and the [[sys:…]] pool.
         if (payload?.system) {
           setSysTypes(Array.isArray(payload.system.types) ? payload.system.types : []);
           loadAllSys();
-          // If the System tier was open on a type the new system doesn't declare,
-          // fall back to Home rather than leave the reader on a dead type.
           if (tier === 'system'
               && !(payload.system.types || []).some(t => t.id === activeCat)) selectHome();
         }
+        // §4.9: approving a proposal edited an entry — refresh the lists (and the
+        // open entry) so the applied change shows.
         if (payload?.loreChanged) {
           loadAll();
-          // Only the LORE list can be affected by an approval; refreshing it
-          // while the System tier is showing would load lore rows into the
-          // compendium list.
           if (activeCat && tier === 'lore') loadEntries(activeCat, 'lore');
           if (active?.id) api.getLoreEntry(worldId, active.id).then(e => { if (e && e.id) setActive(e); }).catch(() => {});
         }
@@ -3456,24 +2919,15 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
   );
 
   // ---- layout ----------------------------------------------------------------
-  // When the world has a backdrop image, panels become frosted glass (the
-  // `.keep-glass` class owns the semi-opaque themed surface + blur + fallback),
-  // so we must NOT set an opaque inline `background` here — an inline style would
-  // beat the class and defeat the glass. Without a backdrop, panels stay solid.
+  // A world backdrop sits behind everything under .keep-backdrop's themed scrim;
+  // the reader adds a blur on top, so text never sits on the raw image.
   const hasBackdrop = !!world?.backdrop;
-  const panelClass  = hasBackdrop ? 'keep-glass' : undefined;
-  const panelBox = {
-    border: '1px solid var(--border)', borderRadius: '3px', padding: '1rem',
-    ...(hasBackdrop ? {} : { background: 'var(--bg-surface)' }),
-  };
+  const backdropLayer = hasBackdrop
+    ? <div className="keep-backdrop" style={{ backgroundImage: `url("${world.backdrop}")` }} aria-hidden="true" />
+    : null;
 
-  // View-switch transition (§4m): a React `key` that changes whenever the READER
-  // shows something new (Home / a chosen entry / create form / an empty category),
-  // and one for the LIST when the active category (or search) changes. Wrapping the
-  // panel *content* in a `.keep-fade` div keyed on these makes React remount it on a
-  // switch, replaying the gentle opacity+rise (the animation is gated behind
-  // prefers-reduced-motion in index.css). Keys are stable during typing/editing, so
-  // the fade only fires on an actual view change — never on every keystroke.
+  // View-switch fade (§4m): a key that changes when the reader or the list
+  // shows something new, so the gentle fade replays only on a real switch.
   const readerKey = activeCampaign
     ? (sessionDraft ? (sessionDraft._id ? `sess-edit:${sessionDraft._id}` : 'sess:new')
         : activeSession ? `sess:${activeSession.id}` : `camp:${activeCampaign}`)
@@ -3482,159 +2936,127 @@ export default function WorldDetail({ user, worldId, onBack, shareToken }) {
     : mode === 'create' ? 'create'
     : active ? `e:${active.id}`
     : `c:${activeCat || 'none'}`;
-  const listKey = searching ? 'search' : `c:${activeCat || 'none'}`;
+  const listKey = searching ? 'search' : activeCampaign ? `camp:${activeCampaign}` : `c:${tier}:${activeCat || 'none'}`;
 
-  // On Home, in campaign mode, AND on the World Calendar, the middle entry-list
-  // panel is dropped so the wide panel gets the width that used to be split
-  // three ways — a laptop-width three-column grid left barely enough room to
-  // write a scene (or show a useful month grid). The middle panel only comes
-  // back while a global search is active (in any mode), so results have
-  // somewhere to render.
-  const showMiddle  = (activeCampaign || calendarOpen) ? searching : (!showHome || searching);
-  const desktopCols = showMiddle
-    ? 'minmax(180px, 220px) minmax(240px, 320px) 1fr'
-    : 'minmax(180px, 220px) 1fr';
+  // The middle column shows for a category and for a campaign's sessions, and
+  // steps aside on Home, the Calendar, and while writing a campaign or session
+  // (those forms want the width). A search always brings it back.
+  const showMiddle = searching
+    || (activeCampaign ? !(campDraft || sessionDraft) : (!showHome && !calendarOpen));
 
-  // The fixed image + themed scrim that sits behind everything (see .keep-backdrop
-  // / .keep-backdrop::after in index.css). Rendered once per layout below.
-  const backdropLayer = hasBackdrop
-    ? <div className="keep-backdrop" style={{ backgroundImage: `url("${world.backdrop}")` }} aria-hidden="true" />
-    : null;
+  const noteEl = note && (
+    <div className="ck-note" role="status" key={note.key}>
+      <span>{note.text}</span>
+      {note.undo && <button type="button" onClick={() => { setNote(null); note.undo(); }}>Undo</button>}
+    </div>
+  );
 
-  // Close button (§4.10): an X at the top LEFT that navigates back to the worlds
-  // list (onBack = navigate('/worlds'), so the browser back button still works).
-  // Replaces the old "← Worlds" button that sat at the top right.
-  // In share mode there is nowhere to go back TO (the reader has no worlds list),
-  // so the button is simply absent rather than dead.
-  const closeButton = !onBack ? null : (
-    <button className="btn-ghost" onClick={onBack} aria-label="Close world" title="Close world"
-      style={{
-        padding: 0, width: 36, height: 36, fontSize: '1.05rem', lineHeight: 1,
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto',
-      }}>
-      ✕
-    </button>
+  // Phone back button: names the place it goes back to.
+  let backLabel = null;
+  if (isPhone) {
+    if (pane === 'categories') backLabel = onBack ? 'Worlds' : null;
+    else if (pane === 'home' || pane === 'list') backLabel = world?.name || 'Back';
+    else if (calendarOpen) backLabel = world?.name || 'Back';
+    else if (activeCampaign) backLabel = campaigns.find(c => c.id === activeCampaign)?.name || 'Campaign';
+    else if (mode === 'edit' || mode === 'propose') backLabel = active?.name || 'Back';
+    else backLabel = catDef?.label || 'Back';
+  }
+  const shortLabel = (t) => (t && t.length > 18 ? `${t.slice(0, 17)}…` : t);
+
+  const bar = (
+    <header className={`ck-w-bar${scrolled ? ' scrolled' : ''}`}>
+      {isPhone
+        ? (backLabel && (
+            <button type="button" className="ck-w-back" onClick={popStack}>
+              <ChevronLeftIcon size={18} />{shortLabel(backLabel)}
+            </button>
+          ))
+        : (onBack && (
+            <button type="button" className="ck-w-back" onClick={onBack}><ChevronLeftIcon size={18} />Worlds</button>
+          ))}
+      {isPhone ? <span style={{ flex: 1 }} /> : <h1>{world ? world.name : ''}</h1>}
+      {isShare && <span className="ck-badge">View only</span>}
+      <div className={`ck-search${searchOpen ? ' open' : ''}`}>
+        <button type="button" className="ck-icon-btn" aria-label="Search this world" title="Search"
+          onClick={() => (searchOpen ? searchInputRef.current?.focus() : openSearch())}>
+          <SearchIcon size={17} />
+        </button>
+        <input ref={searchInputRef} type="text" value={search}
+          onChange={e => setSearch(e.target.value)} onBlur={collapseSearch}
+          onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); clearSearch(); e.currentTarget.blur(); } }}
+          placeholder="Search this world" aria-label="Search this world" autoComplete="off"
+          tabIndex={searchOpen ? 0 : -1} />
+        {searchOpen && search && (
+          <button type="button" className="ck-icon-btn" aria-label="Clear search" title="Clear"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}>
+            <XIcon size={15} />
+          </button>
+        )}
+      </div>
+      {isOwner && (
+        <button type="button" className="ck-icon-btn" aria-label="World settings" title="World settings"
+          onClick={() => openSettings('general')}>
+          <GearIcon size={17} />
+        </button>
+      )}
+    </header>
   );
 
   if (loading) {
     return (
-      <div style={{ maxWidth: 1100, margin: '0 auto', padding: '2rem 1rem' }}>
-        {closeButton}
-        <div style={{ ...eyebrow, marginTop: '2rem' }}>Loading…</div>
+      <div className="ck ck-w">
+        <header className="ck-w-bar">
+          {onBack && <button type="button" className="ck-w-back" onClick={onBack}><ChevronLeftIcon size={18} />Worlds</button>}
+        </header>
+        <div className="ck-quiet">Loading…</div>
       </div>
     );
   }
 
-  // Top bar (shared across layouts): close X at the LEFT, then the "Keep" eyebrow.
-  const topBar = (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '1rem' }}>
-      {closeButton}
-      <div style={eyebrow}>Keep{isShare ? ' — Shared (View Only)' : ''}</div>
-    </div>
-  );
+  const page = (content) => <article className={`ck-w-page${hasBackdrop ? ' glass' : ''}`}>{content}</article>;
 
   if (isPhone) {
-    // Phone header per pane: a back chevron (walks up one level) except on the
-    // top pane, and a hamburger (top-left concept, placed in-header) that opens
-    // the category drawer for a quick jump from anywhere — an explicit, VISIBLE
-    // affordance, never a hidden edge-drag (which collides with Safari's
-    // edge-swipe-back and confused users in the first build).
-    // Back-chevron label = the pane one step UP the stack (entry→category name,
-    // list→Categories, categories→Home). The top pane (home) has no back button.
-    const backLabel = pane === 'entry' ? ((activeCampaign || calendarOpen) ? 'Categories' : (catDef?.label || 'Back'))
-      : pane === 'list' ? 'Categories'
-      : 'Home';   // pane === 'categories'
-    const paneHeader = (
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-        {pane !== 'home' && (
-          <button className="btn-ghost" onClick={popStack}
-            style={{ padding: '0.3rem 0.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-            <ChevronLeftIcon size={15} /> {backLabel}
-          </button>
-        )}
-        {/* The categories pane already IS the rail, so no hamburger there. */}
-        {pane !== 'categories' && (
-          <button className="btn-ghost" onClick={() => setDrawerOpen(true)}
-            style={{ padding: '0.3rem 0.5rem', marginLeft: 'auto' }} aria-label="Open categories">
-            <MenuIcon size={16} />
-          </button>
-        )}
-      </div>
-    );
-
+    // One pane at a time: the world index (every part of the world as rows) →
+    // a list → a page. The back button names where it goes; a right swipe does
+    // the same. A search shows its results in place of the pane.
+    let body;
+    if (searching) body = <div className="keep-fade" key="search">{renderList()}</div>;
+    else if (pane === 'categories') {
+      body = (
+        <div className="keep-fade" key="index">
+          <h2 className="ck-w-title">{world ? world.name : ''}</h2>
+          {renderRail()}
+        </div>
+      );
+    }
+    else if (pane === 'home') body = <div className="keep-fade" key="home">{page(renderLanding())}</div>;
+    else if (pane === 'list') body = <div className="keep-fade" key={listKey}>{renderList()}</div>;
+    else body = <div className="keep-fade" key={readerKey}>{page(renderReader())}</div>;
     return (
-      <div style={{ maxWidth: 720, margin: '0 auto', padding: '1rem' }}
-        onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      <div className="ck ck-w" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         {backdropLayer}
-        {topBar}
-
-        {/* Category drawer (slide-over), the roll-log reference interaction. */}
-        {drawerOpen && (
-          <div onClick={() => setDrawerOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 40 }}>
-            <div onClick={e => e.stopPropagation()} style={{
-              position: 'absolute', top: 0, left: 0, bottom: 0, width: '80%', maxWidth: 300,
-              background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', padding: '1.25rem', overflowY: 'auto',
-            }}>
-              {renderRail()}
-            </div>
-          </div>
-        )}
-
-        {/* One pane at a time; the content is wrapped in a `.keep-fade` div keyed
-            on the pane (and the entry, so entry→entry navigation also replays),
-            for the same gentle view-switch transition as desktop. */}
-        {pane === 'home' && (
-          <div className={panelClass} style={panelBox}>{paneHeader}<div className="keep-fade" key="home">{renderLanding()}</div></div>
-        )}
-        {pane === 'categories' && (
-          <div className={panelClass} style={panelBox}>{paneHeader}<div className="keep-fade" key="categories">{renderRail()}</div></div>
-        )}
-        {pane === 'list' && (
-          <div className={panelClass} style={panelBox}>{paneHeader}<div className="keep-fade" key={listKey}>{renderList()}</div></div>
-        )}
-        {pane === 'entry' && (
-          <div className={panelClass} style={panelBox}>{paneHeader}<div className="keep-fade" key={readerKey}>{renderReader()}</div></div>
-        )}
+        {bar}
+        {body}
         {historyModal}
         {settingsModal}
+        {noteEl}
       </div>
     );
   }
 
-  // Desktop / tablet — three columns. Rail narrows on tablet via minmax.
   return (
-    <div style={{ maxWidth: 1200, margin: '0 auto', padding: '1.5rem 1rem' }}>
+    <div className="ck ck-w">
       {backdropLayer}
-      {topBar}
-      <div style={{ display: 'grid', gridTemplateColumns: desktopCols, gap: '1rem', alignItems: 'start' }}>
-        <div className={panelClass} style={panelBox}>{renderRail()}</div>
-        {showMiddle && (
-          // The list panel is the one panel that CLAMPS. `maxHeight` alone did
-          // nothing: overflow stayed visible and every descendant height was
-          // auto, so a long category's rows simply grew straight through the
-          // panel's bottom border. A max-height only bites when the box clips
-          // AND the inner scroller has a definite height to scroll within — so
-          // this is a flex column with `overflow: hidden`, and every wrapper down
-          // to the scrolling row list carries `flex: 1 1 auto; min-height: 0`
-          // (min-height:0 is required — a flex item's default `min-height: auto`
-          // refuses to shrink below its content, which is what silently defeats
-          // an inner `overflow-y: auto`).
-          <div className={panelClass} style={{
-            ...panelBox, maxHeight: 'calc(100vh - 120px)',
-            display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0,
-          }}>
-            <div className="keep-fade" key={listKey}
-              style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-              {renderList()}
-            </div>
-          </div>
-        )}
-        <div className={panelClass} style={panelBox}>
-          <div className="keep-fade" key={readerKey}>{renderReader()}</div>
-        </div>
+      {bar}
+      <div className={`ck-w-grid${showMiddle ? '' : ' two'}`}>
+        {renderRail()}
+        {showMiddle && <div className="keep-fade" key={listKey} style={{ minWidth: 0 }}>{renderList()}</div>}
+        {page(<div className="keep-fade" key={readerKey}>{renderReader()}</div>)}
       </div>
       {historyModal}
-        {settingsModal}
+      {settingsModal}
+      {noteEl}
     </div>
   );
 }

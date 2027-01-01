@@ -772,3 +772,40 @@ export function UsersIcon(props) {
     </LineIcon>
   );
 }
+
+// ── World page (ux-playbook round, step 4) ────────────────────────────────
+// eye — "players can read this" (the partner of EyeOffIcon)
+export function EyeIcon(props) {
+  return <LineIcon {...props}><path d="M80,400C150,260 270,180 400,180C530,180 650,260 720,400C650,540 530,620 400,620C270,620 150,540 80,400Z" /><circle cx="400" cy="400" r="100" /></LineIcon>;
+}
+
+// Formatting bar. Each inserts markdown at the caret; the author still sees
+// the literal **bold** / ||fog|| / [[link]] text.
+export function BoldIcon(props) {
+  return <LineIcon {...props}><path d="M250,150L460,150C540,150 590,200 590,265C590,330 540,380 460,380L250,380ZM250,380L490,380C570,380 620,435 620,515C620,595 570,650 490,650L250,650Z" /></LineIcon>;
+}
+export function ItalicIcon(props) {
+  return <LineIcon {...props}><path d="M340,150L600,150M200,650L460,650M470,150L330,650" /></LineIcon>;
+}
+export function HeadingIcon(props) {
+  return <LineIcon {...props}><path d="M200,150L200,650M600,150L600,650M200,400L600,400" /></LineIcon>;
+}
+export function ListIcon(props) {
+  return <LineIcon {...props}><path d="M320,210L680,210M320,400L680,400M320,590L680,590M150,210L151,210M150,400L151,400M150,590L151,590" /></LineIcon>;
+}
+export function LinkIcon(props) {
+  return <LineIcon {...props}><path d="M350,450C400,510 480,515 535,460L645,350C700,295 700,205 645,150C590,95 500,95 445,150L405,190M450,350C400,290 320,285 265,340L155,450C100,505 100,595 155,650C210,705 300,705 355,650L395,610" /></LineIcon>;
+}
+export function ImageIcon(props) {
+  return <LineIcon {...props}><rect x="110" y="170" width="580" height="460" rx="60" /><circle cx="300" cy="340" r="55" /><path d="M690,500L520,340L200,630" /></LineIcon>;
+}
+// [[ ]] — link to another entry in this world
+export function WikiLinkIcon(props) {
+  return <LineIcon {...props}><path d="M280,160L160,160L160,640L280,640M520,160L640,160L640,640L520,640" /></LineIcon>;
+}
+export function ArrowUpIcon(props) {
+  return <LineIcon {...props}><path d="M400,660L400,150M220,330L400,150L580,330" /></LineIcon>;
+}
+export function ArrowDownIcon(props) {
+  return <LineIcon {...props}><path d="M400,140L400,650M220,470L400,650L580,470" /></LineIcon>;
+}
