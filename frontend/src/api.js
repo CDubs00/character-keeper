@@ -165,6 +165,25 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
     }));
   },
+  async getCampaigns() {
+    return handle(await fetchWithRetry(`${BASE}/api/campaigns`));
+  },
+  async deleteCampaign(id) {
+    return handle(await fetchWithRetry(`${BASE}/api/campaigns/${id}`, { method: 'DELETE' }));
+  },
+  async getCharacterShares(id) {
+    return handle(await fetchWithRetry(`${BASE}/api/characters/${id}/shares`));
+  },
+  async createCharacterShare(id, permission, expiresInDays) {
+    return handle(await fetchWithRetry(`${BASE}/api/characters/${id}/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permission, expiresInDays }),
+    }));
+  },
+  async revokeCharacterShare(id, token) {
+    return handle(await fetchWithRetry(`${BASE}/api/characters/${id}/shares/${token}`, { method: 'DELETE' }));
+  },
   async setCampaignStatus(id, status) {
     return handle(await fetchWithRetry(`${BASE}/api/campaigns/${id}/status`, {
       method: 'POST',

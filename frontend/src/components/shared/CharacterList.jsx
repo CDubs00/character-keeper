@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { api, newId, slugify } from '../../api';
 import ActionMenu from './ActionMenu';
+import Dialog from './Dialog';
 import ShareModal from './ShareModal';
 import { THEMES, applyTheme } from '../../theme';
 import { GearIcon, SwordsIcon, PaletteIcon, SignOutIcon, ShareIcon,
@@ -528,65 +529,6 @@ ${sheetBody}
 //   downloadBlob(blob, `${slugify(c.name || 'character')}-sessions.md`);
 // };
 
-// ─── Shared modal shell ───────────────────────────────────────────────────────
-function Modal({ title, subtitle, onClose, children, footer, hideCancel }) {
-  return (
-    <div style={{
-      position: 'fixed', inset: 0,
-      background: 'rgba(0,0,0,0.75)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      zIndex: 1000,
-      padding: '1rem',                      // keep the dialog off the screen edges
-    }}>
-      <div style={{
-        background: 'var(--bg-surface)',
-        border: '1px solid var(--border)',
-        borderRadius: '4px',
-        width: '100%',
-        maxWidth: '500px',
-        maxHeight: 'calc(100vh - 2rem)',     // never taller than the viewport
-        display: 'flex',
-        flexDirection: 'column',             // header / body / footer stack vertically
-        boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-      }}>
-        {/* Header — fixed, never scrolls away */}
-        <div style={{ padding: '2rem 2rem 1rem', flex: '0 0 auto' }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.15em', textTransform: 'uppercase', marginBottom: '0.35rem' }}>
-            {subtitle}
-          </div>
-          <h2 style={{ fontSize: '1.3rem', color: 'var(--text-accent)', margin: 0 }}>
-            {title}
-          </h2>
-        </div>
-
-        {/* Body — the ONLY part that scrolls when content overflows */}
-        <div style={{ padding: '0 2rem', flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
-          {children}
-        </div>
-
-        {/* Footer — fixed, so Close/Cancel stay reachable no matter how long the body is */}
-        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', padding: '1rem 2rem 2rem', flex: '0 0 auto' }}>
-          {footer}
-          {!hideCancel && <button className="btn-ghost" onClick={onClose}>Cancel</button>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── Shared text input style ──────────────────────────────────────────────────
-const inputStyle = {
-  width: '100%',
-  background: 'var(--bg-input)',
-  border: '1px solid var(--border)',
-  borderRadius: '2px',
-  padding: '0.4rem 0.6rem',
-  color: 'var(--text-primary)',
-  fontFamily: 'var(--font-body)',
-  fontSize: '0.95rem',
-  outline: 'none',
-};
-
 // ─── Character status ─────────────────────────────────────────────────────────
 const STATUS = {
   active:   { label: 'Active',   Icon: null },
@@ -599,7 +541,9 @@ const STATUS = {
 const isActive = (s) => !s || s === 'active';
 const statusMeta = (s) => STATUS[s] || STATUS.active;
 
-// ─── New Character Modal ──────────────────────────────────────────────────────
+// ─── New Character ────────────────────────────────────────────────────────────
+// Name first, then the system as pick-one rows. If only one sheet is offered
+// it's picked for you. Enter in the name box creates when both are set.
 function NewCharacterModal({ onConfirm, onCancel }) {
   const [sheets,   setSheets]   = useState([]);
   const [loading,  setLoading]  = useState(true);
@@ -607,102 +551,46 @@ function NewCharacterModal({ onConfirm, onCancel }) {
   const [name,     setName]     = useState('');
 
   useEffect(() => {
-    fetch('/api/sheets', { credentials: 'include' })
-      .then(r => r.json())
-      .then(data => {
-        // Server already filters to enabled + present-on-disk; we just sort.
-        // Alphabetical by name (locale-aware) — matches the user list ordering
-        // in the admin panel for consistency.
-        const sorted = (Array.isArray(data) ? data : [])
-          .filter(s => s.enabled !== false)
-          .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-        setSheets(sorted);
-        if (sorted.length === 1) setSelected(sorted[0].sheetId);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
+    api.getSheets().then(data => {
+      // Server already filters to enabled + present-on-disk; we just sort.
+      const sorted = (Array.isArray(data) ? data : [])
+        .filter(s => s.enabled !== false)
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      setSheets(sorted);
+      if (sorted.length === 1) setSelected(sorted[0].sheetId);
+      setLoading(false);
+    });
   }, []);
 
-  const sheet   = sheets.find(s => s.sheetId === selected);
-  const canCreate = selected && name.trim().length > 0;
-
-  const handleConfirm = () => {
-    if (canCreate) onConfirm(sheet, name.trim());
-  };
+  const sheet = sheets.find(s => s.sheetId === selected);
+  const canCreate = !!sheet && name.trim().length > 0;
+  const create = () => { if (canCreate) onConfirm(sheet, name.trim()); };
 
   return (
-    <Modal title="New Character" subtitle="Keep" onClose={onCancel} footer={
-      <button
-        className="btn-primary"
-        onClick={handleConfirm}
-        disabled={!canCreate}
-        style={{ opacity: canCreate ? 1 : 0.4 }}
-      >
-        Create Character
-      </button>
-    }>
-      {/* Name field */}
-      <div style={{ marginBottom: '1rem' }}>
-        <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.3rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-          Character Name
-        </label>
-        <input
-          type="text"
-          value={name}
-          onChange={e => setName(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && canCreate && handleConfirm()}
-          placeholder="e.g. Hot Pie"
-          style={inputStyle}
-          autoFocus
-        />
-      </div>
-
-      {/* System picker */}
-      <div style={{ marginBottom: '0.5rem' }}>
-        <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.5rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-          Game System
-        </label>
-        {loading && <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>Loading…</div>}
-        {!loading && sheets.length === 0 && (
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>
-            No sheet bundles available. Drop a bundle into <code>/bundles</code> and refresh in the admin panel.
-          </div>
-        )}
-
-        {/* Bounded inner scroll. The list is allowed to grow up to ~40% of the
-            viewport before it scrolls on its own — keeps the name field and
-            Create button reachable no matter how many bundles you have. */}
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.4rem',
-          maxHeight: 'clamp(10rem, 40vh, 22rem)',
-          overflowY: 'auto',
-          // Tiny inner padding so the focus ring / hover border isn't clipped
-          // by the scroll container's right edge.
-          paddingRight: sheets.length > 4 ? '0.25rem' : 0,
-        }}>
+    <Dialog title="New character" onClose={onCancel}
+      footer={<button type="button" className="ck-primary" onClick={create} disabled={!canCreate}><PlusIcon size={15} />Create character</button>}>
+      <label className="ck-lbl" htmlFor="nc-name">Name</label>
+      <label className="ck-field">
+        <input id="nc-name" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && create()}
+          placeholder="Hot Pie" autoComplete="off" autoFocus />
+      </label>
+      <div className="ck-lbl" style={{ paddingTop: '.5rem' }}>System</div>
+      {loading ? (
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : sheets.length === 0 ? (
+        <div className="ck-quiet">No sheets are offered yet. An admin can add one under Admin, Sheets.</div>
+      ) : (
+        <div className="ck-picks" role="radiogroup" aria-label="System">
           {sheets.map(s => (
-            <div
-              key={s.sheetId}
-              onClick={() => setSelected(s.sheetId)}
-              style={{
-                padding: '0.6rem 0.8rem',
-                border: `1px solid ${selected === s.sheetId ? 'var(--accent)' : 'var(--border)'}`,
-                borderRadius: '2px',
-                cursor: 'pointer',
-                background: selected === s.sheetId ? 'rgba(180,140,60,0.08)' : 'transparent',
-                transition: 'border-color 0.15s',
-                flex: '0 0 auto',                  // don't let flex shrink rows when scrolling
-              }}
-            >
-              <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>{s.name}</div>
-              {s.version && <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', marginTop: '2px' }}>v{s.version}</div>}
-            </div>
+            <button key={s.sheetId} type="button" className="ck-pick" role="radio" aria-checked={selected === s.sheetId} onClick={() => setSelected(s.sheetId)}>
+              <span className="ic"><FileIcon size={18} /></span>
+              <span><span className="t">{s.name}</span>{s.version && <span className="d">Version {s.version}</span>}</span>
+              <span className="tick"><CheckIcon size={18} /></span>
+            </button>
           ))}
         </div>
-      </div>
-    </Modal>
+      )}
+    </Dialog>
   );
 }
 
@@ -750,63 +638,6 @@ function longDate(d) {
   return isNaN(dt) ? '' : dt.toLocaleDateString(undefined, { dateStyle: 'long' });
 }
 
-// Reusable swatch row — used for both the personal picker and the admin default.
-function ThemeSwatches({ value, onPick }) {
-  return (
-    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-      {Object.entries(THEMES).map(([key, t]) => {
-        const active = value === key;
-        return (
-          <button key={key} type="button" onClick={() => onPick(key)}
-            style={{
-              display: 'flex', alignItems: 'center', gap: '0.4rem',
-              padding: '0.3rem 0.6rem', borderRadius: '2px', cursor: 'pointer',
-              fontFamily: 'var(--font-body)', fontSize: '0.85rem',
-              border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-              background: active ? 'var(--accent-glow)' : 'var(--bg-raised)',
-              color: active ? 'var(--text-accent)' : 'var(--text-secondary)',
-            }}>
-            <span style={{ width: '0.8rem', height: '0.8rem', borderRadius: '50%', background: t.vars['--accent'], border: '1px solid rgba(0,0,0,0.3)' }} />
-            {t.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// Sort option definitions — label is what's shown, value is what's persisted
-// and what `sortChars` (below) switches on. Keep this the single source of
-// truth so adding a future option (e.g. once createdAt exists) is one line.
-const SORT_OPTIONS = [
-  { value: 'updatedAt', label: 'Recently Modified' },
-  { value: 'name',      label: 'Name (A–Z)' },
-];
-
-// Reusable sort-order row — same shape as ThemeSwatches so Appearance reads
-// as one consistent picker pattern rather than two different UI idioms.
-function SortOptions({ value, onPick }) {
-  return (
-    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-      {SORT_OPTIONS.map(({ value: key, label }) => {
-        const active = value === key;
-        return (
-          <button key={key} type="button" onClick={() => onPick(key)}
-            style={{
-              padding: '0.3rem 0.6rem', borderRadius: '2px', cursor: 'pointer',
-              fontFamily: 'var(--font-body)', fontSize: '0.85rem',
-              border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-              background: active ? 'var(--accent-glow)' : 'var(--bg-raised)',
-              color: active ? 'var(--text-accent)' : 'var(--text-secondary)',
-            }}>
-            {label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 // Sorts a character array in place-safe fashion (returns a new array) per the
 // user's chosen order. `updatedAt` is ISO and sorts correctly as a string, so
 // no Date parsing is needed; missing values sort last rather than crashing
@@ -816,52 +647,36 @@ function sortChars(list, sortBy) {
   if (sortBy === 'name') {
     sorted.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   } else {
-    // 'updatedAt' (default) — newest first; characters missing the field
-    // (shouldn't happen post-creation, but defensive) sort to the bottom.
     sorted.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   }
   return sorted;
 }
 
-// Dice size picker — same row-of-buttons shape as ThemeSwatches/SortOptions for
-// consistency, but the button content is a scaled die glyph so the "bigger"
-// meaning is conveyed visually rather than only by the label.
-const DICE_SIZE_OPTIONS = [
-  { value: 1, label: 'Tiny',   iconSize: 14 },
-  { value: 2, label: 'Small',  iconSize: 18 },
-  { value: 3, label: 'Normal', iconSize: 22 },
-  { value: 4, label: 'Large',  iconSize: 26 },
-  { value: 5, label: 'Huge',   iconSize: 30 },
-];
-
-function DiceSizeOptions({ value, onPick }) {
+// Theme tiles — a dark preview strip with the theme's accent bar. Shared by
+// Appearance (your own theme) and Admin (the default theme).
+function ThemeTiles({ value, onPick, label }) {
   return (
-    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'stretch' }}>
-      {DICE_SIZE_OPTIONS.map(({ value: key, label, iconSize }) => {
-        const active = value === key;
-        return (
-          <button key={key} type="button" onClick={() => onPick(key)}
-            title={label} aria-label={label}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              minWidth: 44, height: 44, padding: '0.3rem 0.5rem',
-              borderRadius: '2px', cursor: 'pointer',
-              border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-              background: active ? 'var(--accent-glow)' : 'var(--bg-raised)',
-              color: active ? 'var(--text-accent)' : 'var(--text-secondary)',
-            }}>
-            <DiceIcon size={iconSize} />
-          </button>
-        );
-      })}
+    <div className="ck-swatches" role="radiogroup" aria-label={label}>
+      {Object.entries(THEMES).map(([key, t]) => (
+        <button key={key} type="button" className="ck-sw" role="radio" aria-checked={value === key} onClick={() => onPick(key)}>
+          <span className="pv" style={{ background: t.vars['--bg-deep'] }}>
+            <i style={{ background: t.vars['--accent'] }} />
+            <b><CheckIcon size={12} /></b>
+          </span>
+          {t.label}
+        </button>
+      ))}
     </div>
   );
 }
 
-// Personal theme picker — available to every user from the header menu.
+// Dice size: the value is what's stored (1–5); the glyph grows with it.
+const DICE_SIZES = [['Tiny', 12], ['Small', 15], ['Normal', 18], ['Large', 21], ['Huge', 24]];
+
+// Your own look. Every choice applies as you tap, so there's no Save.
 function AppearanceModal({ user, onUser, onClose }) {
-  const [theme, setTheme]   = useState(user?.theme  || 'tavern');
-  const [sortBy, setSortBy] = useState(user?.sortBy || 'updatedAt');
+  const [theme, setTheme]         = useState(user?.theme  || 'tavern');
+  const [sortBy, setSortBy]       = useState(user?.sortBy || 'updatedAt');
   const [diceScale, setDiceScale] = useState(user?.diceScale ?? 3);
 
   const pick = async (key) => {
@@ -873,8 +688,8 @@ function AppearanceModal({ user, onUser, onClose }) {
 
   const pickSort = async (key) => {
     setSortBy(key);
-    onUser?.(u => ({ ...(u || {}), sortBy: key }));    // keep App's user in sync — CharacterList reads user.sortBy
-    await api.setMySortBy(key);                        // persist to this user's record
+    onUser?.(u => ({ ...(u || {}), sortBy: key }));    // CharacterList reads user.sortBy
+    await api.setMySortBy(key);
   };
 
   const pickDiceScale = async (val) => {
@@ -884,23 +699,28 @@ function AppearanceModal({ user, onUser, onClose }) {
   };
 
   return (
-    <Modal title="Appearance" subtitle="Your Theme" onClose={onClose} hideCancel
-      footer={<button className="btn-ghost" onClick={onClose}>Close</button>}>
-      <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-        Choose a theme for yourself — this only changes how the app looks for you.
+    <Dialog title="Appearance" size="md" onClose={onClose}>
+      <div className="ck-sec">Theme <Info tip="Only changes how Keep looks for you" /></div>
+      <ThemeTiles value={theme} onPick={pick} label="Theme" />
+      <div className="ck-set">
+        <span className="l">Sort characters by</span>
+        <span className="ck-seg" role="group" aria-label="Sort characters by">
+          <button type="button" aria-pressed={sortBy === 'updatedAt'} onClick={() => pickSort('updatedAt')}>Last changed</button>
+          <button type="button" aria-pressed={sortBy === 'name'} onClick={() => pickSort('name')}>Name</button>
+        </span>
       </div>
-      <ThemeSwatches value={theme} onPick={pick} />
-
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', margin: '1.25rem 0 0.5rem' }}>
-        Sort Characters By
+      <div className="ck-set">
+        <span className="l">Dice size</span>
+        <span className="ck-seg tall" role="group" aria-label="Dice size">
+          {DICE_SIZES.map(([label, px], i) => (
+            <button key={label} type="button" className="die" aria-pressed={diceScale === i + 1} onClick={() => pickDiceScale(i + 1)}
+              aria-label={label} title={label}>
+              <DiceIcon size={px} />
+            </button>
+          ))}
+        </span>
       </div>
-      <SortOptions value={sortBy} onPick={pickSort} />
-
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', margin: '1.25rem 0 0.5rem' }}>
-        Dice Size
-      </div>
-      <DiceSizeOptions value={diceScale} onPick={pickDiceScale} />
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -994,17 +814,7 @@ function AdminSettingsTab({ settings, setSettings, onError }) {
   return (
     <>
       <div className="ck-sec">Default theme <Info tip="Used for share pages and for anyone who hasn't picked their own theme" /></div>
-      <div className="ck-swatches" role="radiogroup" aria-label="Default theme">
-        {Object.entries(THEMES).map(([key, t]) => (
-          <button key={key} type="button" className="ck-sw" role="radio" aria-checked={settings.theme === key} onClick={() => pickTheme(key)}>
-            <span className="pv" style={{ background: t.vars['--bg-deep'] }}>
-              <i style={{ background: t.vars['--accent'] }} />
-              <b><CheckIcon size={12} /></b>
-            </span>
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <ThemeTiles value={settings.theme} onPick={pickTheme} label="Default theme" />
 
       <div className="ck-sec" style={{ paddingTop: '.75rem' }}>Sheets and characters</div>
       {ADMIN_SWITCHES.map(([key, label, tip]) => (
@@ -1395,9 +1205,6 @@ function AdminLogsTab() {
 function AdminModal({ currentUser, onClose, showNote, withUndo }) {
   const [tab,      setTab]      = useState('settings');
   const [settings, setSettings] = useState({ theme: 'tavern', allowExternalLinks: false, allowAttachments: false, allowUserListForTransfer: false });
-  const closeRef = useRef(null);
-  const onCloseRef = useRef(onClose);   // the parent passes a new function each render
-  onCloseRef.current = onClose;
 
   // Settings load lives in the shell so the tab can switch away and back
   // without a reload.
@@ -1405,249 +1212,226 @@ function AdminModal({ currentUser, onClose, showNote, withUndo }) {
     api.getSettings().then(s => { if (s && !s.error) setSettings(s); }).catch(() => {});
   }, []);
 
-  // Esc closes the window. Listening on window (not document) means an open
-  // ⋯ menu, which listens on document, gets the key first and marks it used.
-  useEffect(() => {
-    const prev = document.activeElement;
-    closeRef.current?.focus({ preventScroll: true });
-    const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) onCloseRef.current(); };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      if (prev && document.contains(prev)) prev.focus?.({ preventScroll: true });
-    };
-  }, []);
-
   const onError = (msg) => showNote(msg);
 
   return (
-    <>
-      <div className="ck-scrim" onClick={onClose} />
-      <div className="ck-dlg ck" role="dialog" aria-modal="true" aria-labelledby="admin-title">
-        <div className="ck-dlg-h">
-          <h2 id="admin-title">Admin</h2>
-          <button ref={closeRef} type="button" className="ck-icon-btn" onClick={onClose} aria-label="Close admin" title="Close">
-            <XIcon size={18} />
-          </button>
-        </div>
-        <AdminTabs active={tab} onChange={setTab} />
-        <div className="ck-dlg-b">
-          <div className="ck-fadein" key={tab}>
-            {tab === 'settings' && <AdminSettingsTab settings={settings} setSettings={setSettings} onError={onError} />}
-            {tab === 'users'    && <AdminUsersTab currentUser={currentUser} onError={onError} showNote={showNote} withUndo={withUndo} />}
-            {tab === 'sheets'   && <AdminSheetsTab onError={onError} showNote={showNote} />}
-            {tab === 'logs'     && <AdminLogsTab />}
-          </div>
-        </div>
+    <Dialog title="Admin" size="lg" onClose={onClose} header={<AdminTabs active={tab} onChange={setTab} />}>
+      <div className="ck-fadein" key={tab}>
+        {tab === 'settings' && <AdminSettingsTab settings={settings} setSettings={setSettings} onError={onError} />}
+        {tab === 'users'    && <AdminUsersTab currentUser={currentUser} onError={onError} showNote={showNote} withUndo={withUndo} />}
+        {tab === 'sheets'   && <AdminSheetsTab onError={onError} showNote={showNote} />}
+        {tab === 'logs'     && <AdminLogsTab />}
       </div>
-    </>
+    </Dialog>
   );
 }
 
-function CampaignsModal({ onClose, onStatusChange }) {
+// ─── Campaigns (GM) ───────────────────────────────────────────────────────────
+// Rows in the list style: join code as a copy button, world under the name.
+// ⋯ menu: Change world (inline world picker on the row), Archive / Restore
+// (instant, with Undo), Delete campaign (inline confirm — the characters in it
+// leave the campaign, which Undo can't cleanly put back).
+//
+// onCampaigns(list) hands every change back to the character list so its
+// campaign groups follow without a reload.
+function CampaignsModal({ onClose, onCampaigns, showNote }) {
   const [campaigns, setCampaigns] = useState([]);
   const [sheets,    setSheets]    = useState([]);
-  const [worlds,    setWorlds]    = useState([]);   // the GM's own worlds, for the link selector (§4.7)
+  const [worlds,    setWorlds]    = useState([]);   // the GM's own worlds, for the link picker (§4.7)
   const [loading,   setLoading]   = useState(true);
-  const [creating,  setCreating]  = useState(false);
-  const [newName,   setNewName]   = useState('');
-  const [newSheet,  setNewSheet]  = useState('');
-  const [newWorld,  setNewWorld]  = useState('');   // '' = None (standalone)
+  const [adding,    setAdding]    = useState(false);
+  const [nc,        setNc]        = useState({ name: '', sheet: '', world: '' });
+  const [rowMode,   setRowMode]   = useState(null);  // { id, mode: 'world' | 'delete' }
   const [showArchived, setShowArchived] = useState(false);
+  const loaded = useRef(false);
 
   useEffect(() => {
-    Promise.all([
-      fetch('/api/campaigns', { credentials: 'include' }).then(r => r.json()),
-      fetch('/api/sheets',    { credentials: 'include' }).then(r => r.json()),
-      api.getWorlds().catch(() => []),
-    ]).then(([camps, sh, wl]) => {
-      setCampaigns(camps);
-      const enabled = sh.filter(s => s.enabled !== false);
+    Promise.all([api.getCampaigns(), api.getSheets(), api.getWorlds().catch(() => [])]).then(([camps, sh, wl]) => {
+      setCampaigns(Array.isArray(camps) ? camps : []);
+      const enabled = (Array.isArray(sh) ? sh : []).filter(s => s.enabled !== false);
       setSheets(enabled);
-      // Only worlds this GM OWNS can be linked to a campaign (the server validates
-      // same-GM ownership). Since §4.8, getWorlds() also returns member worlds
-      // (role !== 'owner'), so filter those out of the link selector.
+      // Only worlds this GM OWNS can be linked (the server checks same-GM
+      // ownership). getWorlds() also returns member worlds, so filter those out.
       setWorlds(Array.isArray(wl) ? wl.filter(w => !w.role || w.role === 'owner') : []);
-      if (enabled.length === 1) setNewSheet(enabled[0].sheetId);
+      if (enabled.length === 1) setNc(n => ({ ...n, sheet: enabled[0].sheetId }));
       setLoading(false);
-    }).catch(() => setLoading(false));
+      loaded.current = true;
+    });
   }, []);
+
+  // Keep the character list's campaign groups in step.
+  useEffect(() => { if (loaded.current) onCampaigns?.(campaigns); }, [campaigns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const worldName = (id) => worlds.find(w => w.id === id)?.name || null;
 
-  const handleCreate = async () => {
-    if (!newName.trim()) return;
-    const sheet = sheets.find(s => s.sheetId === newSheet);
-    const campaign = await api.createCampaign({
-      name: newName.trim(),
-      sheetId: sheet?.sheetId || null,
-      sheetName: sheet?.name || null,
-      worldId: newWorld || null,
-    });
-    if (campaign && campaign.id) {
-      setCampaigns(prev => [...prev, campaign]);
-      setNewName('');
-      setNewWorld('');
-      setCreating(false);
+  const cancelAdd = () => { setAdding(false); setNc(n => ({ name: '', sheet: sheets.length === 1 ? n.sheet : '', world: '' })); };
+  const create = async () => {
+    const name = nc.name.trim();
+    if (!name) return;
+    const sheet = sheets.find(s => s.sheetId === nc.sheet);
+    const campaign = await api.createCampaign({ name, sheetId: sheet?.sheetId || null, sheetName: sheet?.name || null, worldId: nc.world || null });
+    if (campaign?.id) {
+      setCampaigns(prev => [campaign, ...prev]);
+      cancelAdd();
+      showNote(`Created ${campaign.name}. Players join with ${campaign.joinCode}.`);
+    } else showNote(campaign?.error || "Couldn't create the campaign. Try again.");
+  };
+
+  // Link/unlink one of the GM's worlds. The world's access list is untouched.
+  const setWorld = async (c, worldId) => {
+    const updated = await api.updateCampaign(c.id, { worldId: worldId || null });
+    if (updated?.id) {
+      setCampaigns(prev => prev.map(x => (x.id === c.id ? updated : x)));
+      showNote(worldId ? `Linked to ${worldName(worldId)}` : 'Not linked to a world');
+    } else showNote(updated?.error || "Couldn't change the world. Try again.");
+  };
+
+  const setStatus = async (c, status) => {
+    const res = await api.setCampaignStatus(c.id, status);
+    if (!res?.status) { showNote(res?.error || "Couldn't change the campaign. Try again."); return false; }
+    setCampaigns(prev => prev.map(x => (x.id === c.id ? { ...x, status } : x)));
+    return true;
+  };
+  const archive = async (c) => {
+    const to = c.status === 'archived' ? 'active' : 'archived';
+    if (await setStatus(c, to)) {
+      showNote(to === 'archived' ? `Archived ${c.name}` : `Restored ${c.name}`, () => setStatus(c, c.status || 'active'));
     }
   };
 
-  // Link/unlink an existing campaign to one of the GM's worlds. Server validates
-  // same-GM ownership; the world's access ledger is untouched (access persists).
-  const handleSetWorld = async (id, worldId) => {
-    const updated = await api.updateCampaign(id, { worldId: worldId || null });
-    if (updated && updated.id) {
-      setCampaigns(prev => prev.map(c => (c.id === id ? updated : c)));
-    }
+  const remove = async (c) => {
+    setRowMode(null);
+    const res = await api.deleteCampaign(c.id);
+    if (res?.ok) { setCampaigns(prev => prev.filter(x => x.id !== c.id)); showNote(`Deleted ${c.name}`); }
+    else showNote(res?.error || "Couldn't delete the campaign. Try again.");
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Delete this campaign?')) return;
-    await fetch(`/api/campaigns/${id}`, { method: 'DELETE', credentials: 'include' });
-    setCampaigns(prev => prev.filter(c => c.id !== id));
-  };
-
-  const handleArchive = async (id, status) => {
-    const res = await api.setCampaignStatus(id, status);
-    if (res && res.status) {
-      setCampaigns(prev => prev.map(c => (c.id === id ? { ...c, status } : c)));
-      onStatusChange?.(id, status);   // keep the roster grouping in sync
-    }
+  const copyCode = (code) => {
+    navigator.clipboard?.writeText(code).then(() => showNote(`Copied ${code}`), () => {});
   };
 
   const active   = campaigns.filter(c => c.status !== 'archived');
   const archived = campaigns.filter(c => c.status === 'archived');
 
-  const renderRow = (c) => (
-    <div key={c.id} style={{
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      padding: '0.6rem 0.75rem',
-      border: '1px solid var(--border)',
-      borderRadius: '2px',
-      background: 'var(--bg-raised)',
-    }}>
-      <div style={{ opacity: c.status === 'archived' ? 0.55 : 1 }}>
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>{c.name}</div>
-        {(c.sheetName || c.status === 'archived') && (
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', marginTop: '0.15rem' }}>
-            {c.sheetName}
-            {c.status === 'archived' && (
-              <span style={{ letterSpacing: '0.1em', textTransform: 'uppercase' }}>{c.sheetName ? ' · ' : ''}Archived</span>
-            )}
+  const renderRow = (c) => {
+    const open = rowMode?.id === c.id;
+    const isArch = c.status === 'archived';
+    const world = worldName(c.worldId);
+    return (
+      <div key={c.id} className={'ck-row plain' + (open ? ' open' : '') + (isArch ? ' off' : '')}>
+        <div className="ck-pic" style={{ color: 'var(--text-secondary)' }}><SwordsIcon size={18} /></div>
+        <div style={{ minWidth: 0 }}>
+          <div className="ck-name body">{c.name}</div>
+          <div className="ck-meta">
+            <span><span className="t">{c.sheetName || 'Any system'}</span></span>
+            {world && <span className="ck-world"><GlobeIcon size={13} /><span className="t">{world}</span></span>}
           </div>
-        )}
-        {worlds.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.35rem' }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>World</span>
-            <select value={c.worldId || ''} onChange={e => handleSetWorld(c.id, e.target.value)}
-              style={{ ...inputStyle, width: 'auto', padding: '0.2rem 0.4rem', fontSize: '0.75rem' }}
-              aria-label={`World for ${c.name}`}>
-              <option value="">— None —</option>
-              {worlds.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </select>
-          </div>
-        )}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-        <div style={{ textAlign: 'right', opacity: c.status === 'archived' ? 0.55 : 1 }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', letterSpacing: '0.05em' }}>Join Code</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.9rem', color: 'var(--accent)', letterSpacing: '0.15em', fontWeight: 700 }}>{c.joinCode}</div>
         </div>
-        <ActionMenu items={[
-          { label: c.status === 'archived' ? 'Restore' : 'Archive',
-            onClick: () => handleArchive(c.id, c.status === 'archived' ? 'active' : 'archived') },
-          { label: 'Delete', danger: true, onClick: () => handleDelete(c.id) },
-        ]} />
+        <div className="ck-right">
+          {c.joinCode && (
+            <button type="button" className="ck-code" onClick={() => copyCode(c.joinCode)} title="Copy join code" aria-label={`Copy join code ${c.joinCode}`}>
+              {c.joinCode}<CopyIcon size={14} />
+            </button>
+          )}
+          <ActionMenu ariaLabel={`Actions for ${c.name}`} items={[
+            !isArch && worlds.length > 0 && { label: 'Change world', icon: GlobeIcon, onClick: () => setRowMode({ id: c.id, mode: 'world' }) },
+            { label: isArch ? 'Restore' : 'Archive', icon: isArch ? RefreshIcon : BoxIcon, onClick: () => archive(c) },
+            { divider: true },
+            { label: 'Delete campaign', icon: TrashIcon, danger: true, onClick: () => setRowMode({ id: c.id, mode: 'delete' }) },
+          ]} />
+        </div>
+        {open && rowMode.mode === 'world' && (
+          <div className="ck-inline" onKeyDown={escCancels(() => setRowMode(null))}>
+            <span>World</span>
+            <span className="ck-checks" role="radiogroup" aria-label={`World for ${c.name}`}>
+              {[{ id: '', name: 'None' }, ...worlds].map(w => (
+                <button key={w.id || 'none'} type="button" className="ck-check" role="radio" aria-checked={(c.worldId || '') === w.id}
+                  onClick={() => setWorld(c, w.id)}>
+                  <CheckIcon size={14} />{w.name}
+                </button>
+              ))}
+            </span>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="ck-ghost" onClick={() => setRowMode(null)}>Done</button>
+          </div>
+        )}
+        {open && rowMode.mode === 'delete' && (
+          <div className="ck-inline" onKeyDown={escCancels(() => setRowMode(null))}>
+            <span style={{ flex: '1 1 240px' }}>Delete {c.name}? Characters in it leave the campaign. Their sheets stay.</span>
+            <button type="button" className="ck-ghost" autoFocus onClick={() => setRowMode(null)}>Cancel</button>
+            <button type="button" className="ck-danger-fill" onClick={() => remove(c)}>Delete campaign</button>
+          </div>
+        )}
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
-    <Modal
-      title="Campaigns"
-      subtitle="GM Panel"
-      onClose={onClose}
-      hideCancel={creating}
-      footer={creating ? null : (
-        <button className="btn-primary" onClick={() => setCreating(true)}>+ Create Campaign</button>
-      )}
-    >
-      {loading && <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>Loading…</div>}
-
-      {!loading && campaigns.length === 0 && !creating && (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem', textAlign: 'center', padding: '1rem 0' }}>
-          No campaigns yet.
-        </div>
-      )}
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginBottom: creating ? '1rem' : 0 }}>
-        {active.map(renderRow)}
-
-        {archived.length > 0 && (
-          <div style={{ marginTop: active.length ? '0.5rem' : 0 }}>
-            <button type="button" onClick={() => setShowArchived(v => !v)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: '0.4rem', width: '100%',
-                background: 'transparent', border: 'none', cursor: 'pointer', padding: '0.4rem 0',
-                fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)',
-                letterSpacing: '0.1em', textTransform: 'uppercase',
-              }}>
-              <span style={{ fontSize: '0.8em' }}>{showArchived ? '▾' : '▸'}</span>
-              Archived Campaigns ({archived.length})
-            </button>
-            {showArchived && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.4rem' }}>
-                {archived.map(renderRow)}
-              </div>
-            )}
-          </div>
-        )}
+    <Dialog title="Campaigns" size="md" onClose={onClose}>
+      <div className="ck-bar2">
+        <span style={{ flex: 1 }} />
+        {!adding && <button type="button" className="ck-primary" onClick={() => { setAdding(true); setRowMode(null); }}><PlusIcon size={15} />New campaign</button>}
       </div>
 
-      {creating && (
-        <div style={{ border: '1px solid var(--border)', borderRadius: '2px', padding: '1rem', background: 'var(--bg-raised)' }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '0.75rem' }}>New Campaign</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            <div>
-              <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.25rem' }}>Campaign Name</label>
-              <input type="text" value={newName} onChange={e => setNewName(e.target.value)}
-                placeholder="e.g. The Shattered Throne" style={inputStyle}
-                onKeyDown={e => e.key === 'Enter' && handleCreate()} autoFocus />
+      {adding && (
+        <div className="ck-form" onKeyDown={escCancels(cancelAdd)}>
+          <label className="ck-field">
+            <input value={nc.name} onChange={e => setNc(n => ({ ...n, name: e.target.value }))} onKeyDown={e => e.key === 'Enter' && create()}
+              placeholder="Campaign name" aria-label="Campaign name" autoComplete="off" autoFocus />
+          </label>
+          {sheets.length > 1 && (
+            <label className="ck-field">
+              <select value={nc.sheet} onChange={e => setNc(n => ({ ...n, sheet: e.target.value }))} aria-label="System">
+                <option value="">Any system</option>
+                {sheets.map(s => <option key={s.sheetId} value={s.sheetId}>{s.name}</option>)}
+              </select>
+            </label>
+          )}
+          {worlds.length > 0 && (
+            <div className="ck-checks" role="radiogroup" aria-label="World">
+              <span className="cap">World <Info tip="Players who join a world's campaign can read that world" /></span>
+              {[{ id: '', name: 'None' }, ...worlds].map(w => (
+                <button key={w.id || 'none'} type="button" className="ck-check" role="radio" aria-checked={nc.world === w.id}
+                  onClick={() => setNc(n => ({ ...n, world: w.id }))}>
+                  <CheckIcon size={14} />{w.name}
+                </button>
+              ))}
             </div>
-            {sheets.length > 1 && (
-              <div>
-                <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.25rem' }}>Game System</label>
-                <select value={newSheet} onChange={e => setNewSheet(e.target.value)} style={inputStyle}>
-                  <option value="">— Any system —</option>
-                  {sheets.map(s => <option key={s.sheetId} value={s.sheetId}>{s.name}</option>)}
-                </select>
-              </div>
-            )}
-            {worlds.length > 0 && (
-              <div>
-                <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.25rem' }}>World (optional)</label>
-                <select value={newWorld} onChange={e => setNewWorld(e.target.value)} style={inputStyle}>
-                  <option value="">— None (standalone) —</option>
-                  {worlds.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-                </select>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '0.3rem', lineHeight: 1.4 }}>
-                  Players who join a world-linked campaign get read access to that world's members list. (Opening the world for players comes later.)
-                </div>
-              </div>
-            )}
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button className="btn-primary" onClick={handleCreate} disabled={!newName.trim()}>Create</button>
-              <button className="btn-ghost" onClick={() => { setCreating(false); setNewName(''); }}>Cancel</button>
-            </div>
+          )}
+          <div className="ck-checks">
+            <span style={{ flex: 1 }} />
+            <button type="button" className="ck-ghost" onClick={cancelAdd}>Cancel</button>
+            <button type="button" className="ck-primary" onClick={create} disabled={!nc.name.trim()}>Create campaign</button>
           </div>
         </div>
       )}
-    </Modal>
+
+      {loading ? (
+        <div className="ck-rows">{[0, 1].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : (
+        <>
+          <div className="ck-rows">
+            {active.map(renderRow)}
+            {active.length === 0 && !adding && <div className="ck-quiet">No campaigns yet. Make one, then give players its join code.</div>}
+          </div>
+          {archived.length > 0 && (
+            <>
+              <div className="ck-group-h" style={{ paddingTop: '1rem' }}>
+                <button type="button" className="ck-disclose" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>
+                  <ChevronDownIcon size={16} className="ck-chev" />Archived <span className="n">{archived.length}</span>
+                </button>
+              </div>
+              {showArchived && <div className="ck-rows">{archived.map(renderRow)}</div>}
+            </>
+          )}
+        </>
+      )}
+    </Dialog>
   );
 }
 
-// ─── Add to Campaign Modal ────────────────────────────────────────────────────
-function AddCampaignModal({ character, onJoin, onCancel }) {
+// ─── Add to a campaign ────────────────────────────────────────────────────────
+function AddCampaignModal({ character, onJoin, onCancel, showNote }) {
   const [code,  setCode]  = useState('');
   const [error, setError] = useState('');
   const [busy,  setBusy]  = useState(false);
@@ -1658,40 +1442,38 @@ function AddCampaignModal({ character, onJoin, onCancel }) {
     setBusy(true); setError('');
     const res = await api.joinCampaign(character.id, trimmed);
     setBusy(false);
-    if (res && res.campaignId) {
+    if (res?.campaignId) {
       onJoin(character.id, res.campaignId, res.campaignName);
+      showNote(`${character.name || 'Character'} joined ${res.campaignName || 'the campaign'}`);
     } else {
-      setError(res?.error || 'Could not join — check the code and try again.');
+      setError(res?.error || 'No campaign has that code. Check it with your GM.');
     }
   };
 
   return (
-    <Modal title="Add to Campaign" subtitle={character.name || 'Character'} onClose={onCancel} footer={
-      <button className="btn-primary" onClick={submit} disabled={!code.trim() || busy}
-        style={{ opacity: code.trim() && !busy ? 1 : 0.4 }}>
-        {busy ? 'Joining…' : 'Join Campaign'}
-      </button>
-    }>
-      <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.3rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-        Invite Code
+    <Dialog title="Add to a campaign" sub={character.name} onClose={onCancel}
+      footer={<button type="button" className="ck-primary" onClick={submit} disabled={!code.trim() || busy}>{busy ? 'Joining…' : 'Join'}</button>}>
+      <label className="ck-lbl" htmlFor="join-code">Join code from your GM</label>
+      <label className="ck-field code">
+        <input id="join-code" value={code} maxLength={12} autoComplete="off" spellCheck={false} autoFocus placeholder="JQ2YER"
+          onChange={e => { setCode(e.target.value.toUpperCase()); setError(''); }}
+          onKeyDown={e => e.key === 'Enter' && submit()}
+          aria-invalid={!!error} aria-describedby={error ? 'join-err' : undefined} />
       </label>
-      <input type="text" value={code}
-        onChange={e => { setCode(e.target.value); setError(''); }}
-        onKeyDown={e => e.key === 'Enter' && submit()}
-        placeholder="e.g. JQ2YER" style={inputStyle} autoFocus />
-      {error && <div style={{ color: 'var(--red)', fontSize: '0.8rem', marginTop: '0.5rem' }}>{error}</div>}
-    </Modal>
+      {error && <div className="ck-err" id="join-err" role="alert">{error}</div>}
+    </Dialog>
   );
 }
 
-// ─── Status Modal ─────────────────────────────────────────────────────────────
-// Single entry point for taking a character off-roster (or re-classifying one
-function TransferOwnershipModal({ character, onTransfer, onCancel }) {
+// ─── Assign ownership ─────────────────────────────────────────────────────────
+// Pick a person; the button names them. The warning sits right above it.
+function TransferOwnershipModal({ character, onTransfer, onCancel, showNote }) {
   const [users,      setUsers]      = useState([]);
   const [loading,    setLoading]    = useState(true);
   const [selected,   setSelected]   = useState('');
+  const [filter,     setFilter]     = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error,      setError]      = useState('');
+  const name = character.name || 'this character';
 
   useEffect(() => {
     api.getAssignableUsers().then(u => {
@@ -1700,146 +1482,80 @@ function TransferOwnershipModal({ character, onTransfer, onCancel }) {
     });
   }, []);
 
-  const handleConfirm = async () => {
-    if (!selected) return;
+  const needle = filter.trim().toLowerCase();
+  const list = users.filter(u => !needle || u.username.toLowerCase().includes(needle));
+
+  const give = async () => {
+    if (!selected || submitting) return;
     setSubmitting(true);
-    setError('');
     const res = await api.transferCharacter(character.id, selected);
     setSubmitting(false);
-    if (res?.error) { setError(res.error); return; }
+    if (res?.error) { showNote(res.error); return; }
     onTransfer(character.id);
+    showNote(`${name} now belongs to ${selected}`);
   };
 
   return (
-    <Modal
-      title="Assign Ownership"
-      subtitle={character.name || 'Character'}
-      onClose={onCancel}
-      hideCancel
-      footer={
-        <>
-          <button className="btn-ghost" onClick={onCancel} disabled={submitting}>Cancel</button>
-          <button className="btn-primary" onClick={handleConfirm} disabled={!selected || submitting || loading}>
-            {submitting ? 'Transferring…' : 'Transfer'}
-          </button>
-        </>
-      }
-    >
-      <div style={{ paddingBottom: '0.5rem' }}>
-        <p style={{ fontFamily: 'var(--font-body)', fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-          Transfer <strong>{character.name || 'this character'}</strong> to another user. You will lose ownership after the transfer.
-        </p>
-        {error && (
-          <div style={{ color: 'var(--red)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem', marginBottom: '0.75rem' }}>{error}</div>
-        )}
-        {loading ? (
-          <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>Loading users…</div>
-        ) : users.length === 0 ? (
-          <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>No eligible users available. An admin can enable "Show all users for transfer" in Settings.</div>
-        ) : (
-          <select
-            value={selected}
-            onChange={e => setSelected(e.target.value)}
-            style={{ ...inputStyle, width: '100%' }}
-          >
-            <option value="">Select a user…</option>
-            {users.map(u => (
-              <option key={u.username} value={u.username}>
-                {u.username}{u.admin ? ' (admin)' : ''}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-    </Modal>
+    <Dialog title="Give to someone else" sub={character.name} onClose={onCancel}
+      footer={!loading && users.length > 0 && <button type="button" className="ck-primary" onClick={give} disabled={!selected || submitting}>
+        {submitting ? 'Giving…' : selected ? `Give to ${selected}` : 'Give'}
+      </button>}>
+      {users.length > 6 && (
+        <label className="ck-field" style={{ margin: '0 .5rem .6rem' }}>
+          <SearchIcon size={15} />
+          <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a person" aria-label="Find a person" />
+        </label>
+      )}
+      {loading ? (
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : users.length === 0 ? (
+        <div className="ck-quiet">No one to give to yet. An admin can turn on Hand characters to anyone.</div>
+      ) : (
+        <div className="ck-picks" role="radiogroup" aria-label="New owner">
+          {list.map(u => (
+            <button key={u.username} type="button" className="ck-pick" role="radio" aria-checked={selected === u.username} onClick={() => setSelected(u.username)}>
+              <span className="ic letter">{u.username[0]?.toUpperCase()}</span>
+              <span><span className="t">{u.username}</span>{u.admin && <span className="d">Admin</span>}</span>
+              <span className="tick"><CheckIcon size={18} /></span>
+            </button>
+          ))}
+          {list.length === 0 && <div className="ck-quiet">No one matches “{filter.trim()}”.</div>}
+        </div>
+      )}
+      {users.length > 0 && <div className="ck-warn"><WarnIcon size={16} /><span>You won't be able to open {name} after this.</span></div>}
+    </Dialog>
   );
 }
 
-// that already is). Mirrors the planned Export modal pattern: one menu item
-// in the dropdown, one modal here that picks the flavor.
-//
-// The options deliberately omit "Active" — restoring is handled by the
-// dedicated Restore menu item so the common case stays one click. The modal
-// is for the off-roster choices only.
+// ─── Status ───────────────────────────────────────────────────────────────────
+// Single entry point for taking a character off the roster (or re-classifying
+// one that already is). Tapping a status applies it at once; the list shows a
+// note with Undo, so there's no confirm button.
+const STATUS_OPTIONS = [
+  { value: 'active',   label: 'Active',   desc: 'On the roster, currently playable', Icon: PlayIcon   },
+  { value: 'inactive', label: 'Inactive', desc: 'On hold, no specific ending',       Icon: PauseIcon  },
+  { value: 'deceased', label: 'Deceased', desc: 'Died in play',                      Icon: SkullIcon  },
+  { value: 'retired',  label: 'Retired',  desc: 'Lived to retire',                   Icon: SunsetIcon },
+  { value: 'shelved',  label: 'Shelved',  desc: 'Created but never played',          Icon: BoxIcon    },
+];
+
 function StatusModal({ character, onSelect, onCancel }) {
-  const options = [
-    { value: 'active',   label: 'Active',   desc: 'On the roster, currently playable', Icon: PlayIcon   },
-    { value: 'inactive', label: 'Inactive', desc: 'On hold, no specific ending',       Icon: PauseIcon  },
-    { value: 'deceased', label: 'Deceased', desc: 'Died in play',                      Icon: SkullIcon  },
-    { value: 'retired',  label: 'Retired',  desc: 'Lived to retire',                   Icon: SunsetIcon },
-    { value: 'shelved',  label: 'Shelved',  desc: 'Created but never played',          Icon: BoxIcon    },
-  ];
-
-  // Title shifts with intent: from active it's "Archive", from any off-roster
-  // status it's "Change Status" — same modal, accurate framing either way.
-  const active = !character.status || character.status === 'active';
-  const title  = active ? 'Archive Character' : 'Change Status';
-
+  // 'archived' is the old name for inactive.
+  const current = !character.status ? 'active' : character.status === 'archived' ? 'inactive' : character.status;
   return (
-    <Modal title={title} subtitle={character.name || 'Character'} onClose={onCancel}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-        {options.map(opt => {
-          const isCurrent =
-            character.status === opt.value ||
-            (opt.value === 'inactive' && character.status === 'archived');
-          const Glyph = opt.Icon;
-          return (
-            <div
-              key={opt.value}
-              onClick={() => !isCurrent && onSelect(opt.value)}
-              style={{
-                padding: '0.75rem 0.9rem',
-                border: '1px solid var(--border)',
-                borderRadius: '2px',
-                background: 'var(--bg-raised)',
-                cursor: isCurrent ? 'default' : 'pointer',
-                opacity: isCurrent ? 0.45 : 1,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.75rem',
-              }}
-              onMouseEnter={e => { if (!isCurrent) e.currentTarget.style.borderColor = 'var(--border-bright)'; }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; }}
-            >
-              <span style={{ color: 'var(--text-dim)', display: 'inline-flex' }}>
-                <Glyph size={20} />
-              </span>
-              <div style={{ flex: 1 }}>
-                <div style={{
-                  fontFamily: 'var(--font-body)',
-                  fontSize: '0.95rem',
-                  color: 'var(--text-primary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                }}>
-                  {opt.label}
-                  {isCurrent && (
-                    <span style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: '0.6rem',
-                      color: 'var(--text-dim)',
-                      letterSpacing: '0.1em',
-                      textTransform: 'uppercase',
-                    }}>
-                      current
-                    </span>
-                  )}
-                </div>
-                <div style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '0.7rem',
-                  color: 'var(--text-dim)',
-                  marginTop: '0.15rem',
-                }}>
-                  {opt.desc}
-                </div>
-              </div>
-            </div>
-          );
-        })}
+    <Dialog title={current === 'active' ? 'Archive' : 'Change status'} sub={character.name} onClose={onCancel}>
+      <div className="ck-picks" role="radiogroup" aria-label="Status">
+        {STATUS_OPTIONS.map(({ value, label, desc, Icon }) => (
+          <button key={value} type="button" className="ck-pick" role="radio" aria-checked={current === value}
+            aria-current={current === value ? 'true' : undefined}
+            onClick={() => current !== value && onSelect(value)}>
+            <span className="ic"><Icon size={18} /></span>
+            <span><span className="t">{label}</span><span className="d">{desc}</span></span>
+            <span className="tick"><CheckIcon size={18} /></span>
+          </button>
+        ))}
       </div>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -2040,7 +1756,7 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
       api.getCharacter(c.id),
       api.getRolls(c.id).catch(() => []),
     ]);
-    if (!full || full.error) { window.alert('Could not load that character to export.'); return; }
+    if (!full || full.error) { showNote("Couldn't load that character to export."); return; }
     setExporting({ char: full, name: c.name || 'character', rolls: Array.isArray(rolls) ? rolls : [] });
   };
   
@@ -2519,21 +2235,24 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
       {note && (
         <div className="ck-note" role="status" key={note.key}>
           <span>{note.text}</span>
-          {note.undo && <button type="button" onClick={note.undo}>Undo</button>}
+          {note.undo && <button type="button" onClick={() => { setNote(null); note.undo(); }}>Undo</button>}
         </div>
       )}
 
       {showNewModal && <NewCharacterModal onConfirm={handleModalConfirm} onCancel={() => setShowNewModal(false)} />}
-      {showCampaigns && <CampaignsModal onClose={() => setShowCampaigns(false)} onStatusChange={(id, status) => setCampaigns(prev => prev.map(c => (c.id === id ? { ...c, status } : c)))} />}
+      {showCampaigns && <CampaignsModal onClose={() => setShowCampaigns(false)} onCampaigns={setCampaigns} showNote={showNote} />}
       {showAdmin && <AdminModal currentUser={user} onClose={() => setShowAdmin(false)} showNote={showNote} withUndo={withUndo} />}
       {showAppearance && <AppearanceModal user={user} onUser={onUser} onClose={() => setShowAppearance(false)} />}
-      {joiningChar && <AddCampaignModal character={joiningChar} onJoin={handleJoinDone} onCancel={() => setJoiningChar(null)} />}
+      {joiningChar && <AddCampaignModal character={joiningChar} onJoin={handleJoinDone} onCancel={() => setJoiningChar(null)} showNote={showNote} />}
       {archivingChar && (
         <StatusModal
           character={archivingChar}
-          onSelect={async (status) => {
-            await handleStatus(archivingChar.id, status);
+          onSelect={(status) => {
+            const c = archivingChar;
+            const prev = !c.status || c.status === 'archived' ? (c.status ? 'inactive' : 'active') : c.status;
             setArchivingChar(null);
+            handleStatus(c.id, status);
+            showNote(`${c.name || 'Character'} is now ${statusMeta(status).label.toLowerCase()}`, () => handleStatus(c.id, prev));
           }}
           onCancel={() => setArchivingChar(null)}
         />
@@ -2541,6 +2260,9 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
       {sharingChar && (
         <ShareModal
           characterId={sharingChar.id}
+          characterName={sharingChar.name}
+          showNote={showNote}
+          withUndo={withUndo}
           onClose={() => setSharingChar(null)}
           onChanged={(hasActive) => setChars(prev => prev.map(x => (x.id === sharingChar.id ? { ...x, hasActiveShare: hasActive } : x)))}
         />
@@ -2549,6 +2271,7 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
         <TransferOwnershipModal
           character={transferringChar}
           onTransfer={handleTransferDone}
+          showNote={showNote}
           onCancel={() => setTransferringChar(null)}
         />
       )}
@@ -2563,12 +2286,12 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
                 const base = slugify(exporting.name);
                 downloadBlob(await buildExportZip(base, result.tabs, exporting.char, exporting.rolls), `${base}.zip`);
               } catch (err) {
-                window.alert('Export failed: ' + err.message);
+                showNote(`Export failed: ${err.message}`);
               } finally {
                 setExporting(null);
               }
             }}
-            onError={(err) => { window.alert('Export failed: ' + err.message); setExporting(null); }}
+            onError={(err) => { showNote(`Export failed: ${err.message}`); setExporting(null); }}
           />
         </>
       )}
@@ -2593,12 +2316,12 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
                   });
                 }
               } catch (err) {
-                window.alert('Export failed: ' + err.message);
+                showNote(`Export failed: ${err.message}`);
               } finally {
                 setImgExport(null);
               }
             }}
-            onError={(err) => { window.alert('Image export failed: ' + err.message); setImgExport(null); }}
+            onError={(err) => { showNote(`Image export failed: ${err.message}`); setImgExport(null); }}
           />
         </>
       )} */}

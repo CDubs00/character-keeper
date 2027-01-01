@@ -1126,3 +1126,52 @@ label {
 @media (prefers-reduced-motion: reduce) {
   .ck-dlg, .ck-scrim, .ck-fadein { animation: none !important; }
 }
+
+/* ── ui-refresh: small and medium windows (Dialog size="sm" | "md") ── */
+.ck-dlg.sm { width: min(460px, calc(100vw - 2rem)); height: auto; max-height: min(680px, calc(100vh - 3rem)); }
+.ck-dlg.md { width: min(560px, calc(100vw - 2rem)); height: auto; max-height: min(680px, calc(100vh - 3rem)); }
+.ck-dlg-h .sub { display: block; font-family: var(--font-body); font-variant: normal; text-transform: none; font-weight: 400;
+                 font-size: .98rem; color: var(--text-secondary); letter-spacing: 0; margin-top: .15rem; }
+.ck-dlg-f { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; padding: .5rem 1.5rem 1.25rem; }
+.ck-dlg-f .hint { margin-right: auto; color: var(--text-secondary); font-size: .92rem; }
+.ck-lbl { display: block; font-family: var(--font-body); text-transform: none; letter-spacing: 0; font-size: .98rem; color: var(--text-secondary);
+          padding: .25rem .5rem .4rem; margin: 0; }
+.ck-dlg-b > .ck-field { margin: 0 .5rem .75rem; }
+.ck-err { color: var(--danger); font-size: .92rem; padding: 0 .5rem .5rem; }
+.ck-field select { border: 0; background: none; box-shadow: none; padding: 0; height: 34px; width: 100%; color: var(--text-primary);
+                   font-family: var(--font-body); font-size: .95rem; outline: none; }
+.ck-field.code input { font-family: var(--font-mono); letter-spacing: .12em; font-size: 1rem; }
+
+/* Pick-one rows (system, person, status): the whole row is the button. */
+.ck-picks { display: flex; flex-direction: column; gap: 2px; padding: 0 0 .5rem; }
+.ck-pick { display: grid; grid-template-columns: auto minmax(0,1fr) 20px; align-items: center; gap: .75rem; min-height: 52px; padding: .45rem .75rem;
+           border-radius: 12px; text-align: left; color: var(--text-primary);
+           transition: background-color var(--d1) var(--ease-out), transform var(--d1) var(--ease-out); }
+.ck-pick:hover { background: var(--plate); }
+.ck-pick:active { transform: scale(.99); }
+.ck-pick .ic { width: 36px; height: 36px; border-radius: 10px; background: var(--bg-raised); color: var(--text-secondary); display: flex; align-items: center; justify-content: center; }
+.ck-pick .ic.letter { color: var(--text-accent); }
+.ck-pick .t { display: block; font-size: 1.02rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-pick .d { display: block; font-size: .88rem; color: var(--text-secondary); }
+.ck-pick .tick { color: var(--accent); opacity: 0; }
+.ck-pick[aria-checked="true"] { background: var(--plate); }
+.ck-pick[aria-checked="true"] .tick { opacity: 1; }
+.ck-pick[aria-current="true"] { cursor: default; }
+.ck-pick[aria-current="true"] .t::after { content: ' (now)'; color: var(--text-dim); font-size: .9rem; }
+
+.ck-warn { display: flex; gap: .5rem; align-items: flex-start; margin: 0 .5rem .75rem; color: var(--text-secondary); font-size: .95rem; }
+.ck-warn svg { margin-top: .2rem; color: var(--text-dim); }
+.ck-link { display: flex; align-items: center; gap: .5rem; margin: 0 .5rem .75rem; padding: .5rem .5rem .5rem .9rem; border-radius: 12px; background: var(--plate); }
+.ck-link code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: .85rem;
+                color: var(--text-primary); background: none; padding: 0; }
+.ck-segs { display: flex; flex-wrap: wrap; gap: .5rem 1rem; padding: 0 .5rem .9rem; }
+.ck-seg.wrap { flex-wrap: wrap; border-radius: 18px; }
+.ck-seg .die { display: inline-flex; align-items: center; justify-content: center; width: 40px; padding: 0; }
+.ck-seg.tall button { height: 38px; }
+.ck-world { display: inline-flex; align-items: center; gap: .3rem; }
+.ck-checks .cap { color: var(--text-secondary); display: inline-flex; gap: .3rem; align-items: center; margin-right: .25rem; }
+
+@media (max-width: 600px) {
+  .ck-dlg.sm, .ck-dlg.md { top: auto; bottom: 0; left: 0; width: 100%; max-height: calc(100% - 2rem); border-radius: 16px 16px 0 0; }
+  .ck-dlg-f { padding-left: 1rem; padding-right: 1rem; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+}

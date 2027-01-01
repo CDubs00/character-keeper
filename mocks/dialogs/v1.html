@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dialogs v1 (today)</title>
+<!-- The app's real stylesheet; markup and inline styles copied from the
+     Modal-based dialogs in CharacterList.jsx and from ShareModal.jsx. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101c">
+<style>
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.75); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  .box { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 4px; width: 100%; max-width: 500px; max-height: calc(100vh - 2rem); display: flex; flex-direction: column; box-shadow: 0 8px 32px rgba(0,0,0,.4); }
+  .head { padding: 2rem 2rem 1rem; }
+  .eyebrow { font-family: var(--font-mono); font-size: .65rem; color: var(--text-dim); letter-spacing: .15em; text-transform: uppercase; margin-bottom: .35rem; }
+  .body { padding: 0 2rem; flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+  .foot { display: flex; justify-content: flex-end; gap: .5rem; padding: 1rem 2rem 2rem; }
+  .cap { font-family: var(--font-mono); font-size: .65rem; color: var(--text-dim); display: block; margin-bottom: .3rem; letter-spacing: .1em; text-transform: uppercase; }
+  .opt { padding: .6rem .8rem; border: 1px solid var(--border); border-radius: 2px; margin-bottom: .4rem; cursor: pointer; }
+  .opt.on { border-color: var(--accent); background: rgba(180,140,60,.08); }
+  .opt .n { font-family: var(--font-body); font-size: .95rem; color: var(--text-primary); }
+  .opt .v { font-family: var(--font-mono); font-size: .65rem; color: var(--text-dim); margin-top: 2px; }
+  .pick { display: inline-flex; align-items: center; gap: .4rem; padding: .3rem .6rem; border-radius: 2px; border: 1px solid var(--border); background: var(--bg-raised);
+          color: var(--text-secondary); font-family: var(--font-body); font-size: .85rem; letter-spacing: 0; text-transform: none; margin: 0 .35rem .35rem 0; }
+  .pick.on { border-color: var(--accent); background: var(--accent-glow); color: var(--text-accent); }
+  .pick i { width: .8rem; height: .8rem; border-radius: 50%; display: inline-block; }
+  .card { display: flex; align-items: center; justify-content: space-between; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 2px; background: var(--bg-raised); margin-bottom: .4rem; }
+  .dots { width: 2rem; height: 1.8rem; padding: 0; background: var(--bg-input); border: 1px solid var(--border); color: var(--text-secondary); }
+  .mono { font-family: var(--font-mono); }
+</style>
+</head>
+<body>
+<iframe src="../character-list/v1.html" tabindex="-1" aria-hidden="true" title="" style="position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none"></iframe>
+<div id="root"></div>
+<script type="module">
+import { applyTheme, THEMES } from '../../frontend/src/theme.js';
+import { CHAR, SHEETS, ASSIGNABLE, WORLDS, CAMPAIGNS, SHARES, STATUSES } from './data.js';
+
+let dialog = new URLSearchParams(location.search).get('d') || 'new';
+const modal = (title, sub, body, foot) => `<div class="overlay"><div class="box">
+  <div class="head"><div class="eyebrow">${sub}</div><h2 style="font-size:1.3rem;color:var(--text-accent);margin:0">${title}</h2></div>
+  <div class="body">${body}</div><div class="foot">${foot}</div></div></div>`;
+const cancel = '<button class="btn-ghost">Cancel</button>';
+
+const V = {
+  new: () => modal('New Character', 'Keep', `
+    <div style="margin-bottom:1rem"><label class="cap">Character Name</label><input placeholder="e.g. Hot Pie"></div>
+    <label class="cap" style="margin-bottom:.5rem">Game System</label>
+    ${SHEETS.map((s, i) => `<div class="opt${i === 3 ? ' on' : ''}"><div class="n">${s.name}</div><div class="v">v${s.version}</div></div>`).join('')}`,
+    cancel + '<button class="btn-primary" style="opacity:.4">Create Character</button>'),
+
+  appearance: () => modal('Appearance', 'Your Theme', `
+    <div style="font-family:var(--font-body);font-size:.85rem;color:var(--text-secondary);margin-bottom:.75rem">Choose a theme for yourself — this only changes how the app looks for you.</div>
+    <div>${Object.entries(THEMES).map(([k, t]) => `<button class="pick${k === 'tavern' ? ' on' : ''}"><i style="background:${t.vars['--accent']}"></i>${t.label}</button>`).join('')}</div>
+    <div class="cap" style="margin:1.25rem 0 .5rem">Sort Characters By</div>
+    <button class="pick on">Recently Modified</button><button class="pick">Name (A–Z)</button>
+    <div class="cap" style="margin:1.25rem 0 .5rem">Dice Size</div>
+    ${['Tiny', 'Small', 'Normal', 'Large', 'Huge'].map((l, i) => `<button class="pick${i === 2 ? ' on' : ''}" style="min-width:44px;height:44px;justify-content:center" title="${l}">⬢</button>`).join('')}`,
+    cancel + '<button class="btn-ghost">Close</button>'),
+
+  campaigns: () => modal('Campaigns', 'GM Panel', CAMPAIGNS.filter(c => c.status !== 'archived').map(c => `
+    <div class="card"><div>
+      <div style="font-family:var(--font-body);font-size:.95rem;color:var(--text-primary)">${c.name}</div>
+      ${c.sheetName ? `<div class="mono" style="font-size:.65rem;color:var(--text-dim);margin-top:.15rem">${c.sheetName}</div>` : ''}
+      <div style="display:flex;align-items:center;gap:.4rem;margin-top:.35rem"><span class="mono" style="font-size:.6rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em">World</span>
+        <select style="width:auto;padding:.2rem .4rem;font-size:.75rem"><option>${WORLDS.find(w => w.id === c.worldId)?.name || '— None —'}</option></select></div></div>
+      <div style="display:flex;align-items:center;gap:.75rem"><div style="text-align:right"><div class="mono" style="font-size:.6rem;color:var(--text-dim)">Join Code</div>
+        <div class="mono" style="font-size:.9rem;color:var(--accent);letter-spacing:.15em;font-weight:700">${c.joinCode}</div></div><button class="dots">⋯</button></div></div>`).join('') + `
+    <button style="background:none;border:0;padding:.4rem 0;font-family:var(--font-mono);font-size:.65rem;color:var(--text-dim);letter-spacing:.1em;text-transform:uppercase">▸ Archived Campaigns (1)</button>`,
+    cancel + '<button class="btn-primary">+ Create Campaign</button>'),
+
+  join: () => modal('Add to Campaign', CHAR.name, `<label class="cap">Invite Code</label><input placeholder="e.g. JQ2YER">`,
+    cancel + '<button class="btn-primary" style="opacity:.4">Join Campaign</button>'),
+
+  owner: () => modal('Assign Ownership', CHAR.name, `
+    <p style="font-family:var(--font-body);font-size:.9rem;color:var(--text-secondary);margin-bottom:1rem">Transfer <strong>${CHAR.name}</strong> to another user. You will lose ownership after the transfer.</p>
+    <select><option>Select a user…</option>${ASSIGNABLE.map(u => `<option>${u.username}${u.admin ? ' (admin)' : ''}</option>`).join('')}</select><div style="height:.5rem"></div>`,
+    '<button class="btn-ghost">Cancel</button><button class="btn-primary" disabled>Transfer</button>'),
+
+  status: () => modal('Archive Character', CHAR.name, STATUSES.map(s => `
+    <div class="opt" style="display:flex;align-items:center;gap:.75rem;background:var(--bg-raised);padding:.75rem .9rem;${s.value === CHAR.status ? 'opacity:.45' : ''}">
+      <span style="color:var(--text-dim)">◼</span><div><div class="n">${s.label}${s.value === CHAR.status ? ' <span class="mono" style="font-size:.6rem;color:var(--text-dim);letter-spacing:.1em;text-transform:uppercase">current</span>' : ''}</div>
+      <div class="v" style="font-size:.7rem">${s.desc}</div></div></div>`).join(''), cancel),
+
+  share: () => `<div class="overlay" style="background:rgba(0,0,0,.7)"><div class="box" style="display:block;width:480px;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius);padding:1.5rem">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1.25rem"><h2 style="font-size:.9rem;letter-spacing:.1em;color:var(--text-accent)">Share Character</h2><button class="btn-ghost" style="padding:.2rem .5rem">✕</button></div>
+    <div style="height:1px;background:linear-gradient(90deg,var(--accent),transparent);margin-bottom:1.25rem"></div>
+    <div style="margin-bottom:.75rem"><label>Permission</label><div style="display:flex;gap:.5rem;margin-top:.25rem"><button class="btn-primary" style="flex:1">View</button><button class="btn-ghost" style="flex:1">Edit</button></div></div>
+    <div style="margin-bottom:1.25rem"><label>Expires After</label><div style="display:flex;gap:.5rem;margin-top:.25rem">${['1 day', '3 days', '7 days', '30 days', '90 days'].map(l => `<button class="${l === '3 days' ? 'btn-primary' : 'btn-ghost'}" style="flex:1">${l}</button>`).join('')}</div></div>
+    <button class="btn-primary" style="width:100%;margin-bottom:1rem">Generate Link</button>
+    <div style="margin-top:1rem"><div class="mono" style="font-size:.65rem;color:var(--text-dim);letter-spacing:.1em;text-transform:uppercase;margin-bottom:.5rem">Active Links</div>
+    ${SHARES.map(s => `<div style="background:var(--bg-raised);border:1px solid var(--border);border-radius:var(--radius);padding:.6rem .75rem;margin-bottom:.4rem;display:flex;justify-content:space-between;align-items:center">
+      <div><div class="mono" style="font-size:.7rem;color:var(--text-accent);text-transform:capitalize">${s.permission}</div><div class="mono" style="font-size:.6rem;color:var(--text-dim)">Expires ${new Date(s.expiresAt).toLocaleDateString()}</div></div>
+      <div style="display:flex;gap:.4rem"><button class="btn-ghost" style="font-size:.65rem;padding:.2rem .5rem">Copy</button><button class="btn-danger" style="font-size:.65rem;padding:.2rem .5rem">Revoke</button></div></div>`).join('')}</div></div></div>`,
+};
+
+const render = () => { document.getElementById('root').innerHTML = V[dialog](); };
+window.addEventListener('message', e => {
+  if (e.data?.theme) { applyTheme(e.data.theme); document.querySelector('iframe').contentWindow?.postMessage({ theme: e.data.theme }, '*'); }
+  if (e.data?.dialog) { dialog = e.data.dialog; render(); }
+});
+applyTheme(new URLSearchParams(location.search).get('theme') || 'tavern');
+render();
+</script>
+</body>
+</html>
