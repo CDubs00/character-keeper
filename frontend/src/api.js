@@ -97,6 +97,15 @@ export const api = {
       body: JSON.stringify(data),
     }));
   },
+  // Rename changes the character's id (it's derived from the name), so the
+  // response carries the new { id, name } and callers must swap the old id out.
+  async renameCharacter(id, name) {
+    return handle(await fetchWithRetry(`${BASE}/api/characters/${id}/rename`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }));
+  },
   async deleteCharacter(id) {
     return handle(await fetchWithRetry(`${BASE}/api/characters/${id}`, { method: 'DELETE' }));
   },
@@ -155,6 +164,25 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     }));
+  },
+  async getCampaigns() {
+    return handle(await fetchWithRetry(`${BASE}/api/campaigns`));
+  },
+  async deleteCampaign(id) {
+    return handle(await fetchWithRetry(`${BASE}/api/campaigns/${id}`, { method: 'DELETE' }));
+  },
+  async getCharacterShares(id) {
+    return handle(await fetchWithRetry(`${BASE}/api/characters/${id}/shares`));
+  },
+  async createCharacterShare(id, permission, expiresInDays) {
+    return handle(await fetchWithRetry(`${BASE}/api/characters/${id}/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permission, expiresInDays }),
+    }));
+  },
+  async revokeCharacterShare(id, token) {
+    return handle(await fetchWithRetry(`${BASE}/api/characters/${id}/shares/${token}`, { method: 'DELETE' }));
   },
   async setCampaignStatus(id, status) {
     return handle(await fetchWithRetry(`${BASE}/api/campaigns/${id}/status`, {

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Characters v1 (today)</title>
+<!-- The app's real stylesheet, so v1 is today's look, not a guess at it. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101b">
+<style>
+  /* Copies of the inline styles in CharacterList.jsx / ActionMenu.jsx */
+  .eyebrow { font-family: var(--font-mono); font-size: .65rem; color: var(--text-dim); letter-spacing: .15em; text-transform: uppercase; margin-bottom: .25rem; }
+  .group-h { font-family: var(--font-mono); font-size: .65rem; letter-spacing: .15em; text-transform: uppercase; color: var(--text-dim); margin: 1.5rem 0 .5rem; display: flex; gap: .6rem; }
+  .group-h .code { color: var(--accent); }
+  .group-rule { height: 1px; background: linear-gradient(90deg, var(--border), transparent); margin-bottom: .75rem; }
+  .menu-btn { background: transparent; border: 1px solid var(--border); color: var(--text-secondary); width: 34px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .menu { position: absolute; right: 0; top: calc(100% + 4px); background: var(--bg-surface); border: 1px solid var(--border-bright); min-width: 180px; z-index: 50; padding: .25rem 0; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+  .menu button { display: block; width: 100%; text-align: left; background: none; color: var(--text-primary); font-family: var(--font-body); font-size: .9rem; letter-spacing: 0; padding: .4rem .9rem; }
+  .menu button:hover { background: var(--bg-input); }
+  .menu button.danger { color: var(--red); }
+</style>
+</head>
+<body>
+<div id="app" style="max-width:720px;margin:0 auto;padding:2rem 1rem"></div>
+<script type="module">
+import { applyTheme } from '../../frontend/src/theme.js';
+import { groups, VERSION, ME } from './data.js';
+
+const fmt = d => new Date(d + 'T12:00:00').toLocaleDateString();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const statusIcon = { deceased: '☠' };
+
+const card = c => `
+  <div class="char-card" style="margin-bottom:.5rem">
+    <div>
+      <div class="char-name">${esc(c.name)}</div>
+      <div class="char-meta"><span>${esc(c.sheetName)}</span>${
+        c.campaignName && c.owner === ME.username ? `<span style="color:var(--accent);margin-left:.4rem">· ${esc(c.campaignName)}</span>` : ''}${
+        c.owner !== ME.username ? `<span style="color:var(--accent);margin-left:.4rem">· ${esc(c.owner)}</span>` : ''}${
+        statusIcon[c.status] ? `<span style="margin-left:.4rem;color:var(--text-dim)">${statusIcon[c.status]}</span>` : ''}</div>
+    </div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:.5rem">
+      ${c.hasActiveShare ? '<span title="Has active share link" style="color:var(--accent)">⬡</span>' : ''}
+      <div style="font-family:var(--font-mono);font-size:.65rem;color:var(--text-dim);white-space:nowrap">${fmt(c.updatedAt)}</div>
+      <span style="position:relative;display:inline-block">
+        <button class="menu-btn" data-menu aria-label="Actions">⋯</button>
+      </span>
+    </div>
+  </div>`;
+
+const g = groups();
+document.getElementById('app').innerHTML = `
+  <div style="margin-bottom:2rem">
+    <div class="eyebrow">Character Keeper</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem">
+      <h1 style="font-size:1.8rem;color:var(--text-accent);letter-spacing:.05em;line-height:1.1">Characters</h1>
+      <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
+        <button class="btn-primary">+ New Character</button>
+        <button class="btn-ghost">${ME.username.toUpperCase()} <span style="font-size:.7em;opacity:.8">▾</span></button>
+      </div>
+    </div>
+  </div>
+  <span style="display:block;margin-bottom:.4rem;font-family:var(--font-mono);font-size:.6rem;color:var(--text-dim);letter-spacing:.1em">v${VERSION}</span>
+  <div style="height:1px;background:linear-gradient(90deg,var(--accent),transparent);margin-bottom:1.5rem"></div>
+  <div style="display:flex;justify-content:flex-end;margin-bottom:1.5rem">
+    <button aria-label="Search" style="width:38px;height:38px;background:none;color:var(--text-secondary);font-size:1rem">🔍︎</button>
+  </div>
+  <div class="group-h">My Characters</div>
+  ${g.mine.map(card).join('')}
+  ${g.campaigns.map(c => `
+    <div class="group-h">Campaign — ${esc(c.name)} <span class="code">${c.joinCode}</span></div>
+    <div class="group-rule"></div>
+    ${c.characters.map(card).join('')}`).join('')}
+  <div class="group-h" style="cursor:pointer">▾ Inactive (${g.inactive.length})</div>
+  <div class="group-rule"></div>
+  ${g.inactive.map(card).join('')}
+`;
+
+// Minimal version of ActionMenu so v1's menu can be compared with v2's.
+document.addEventListener('click', e => {
+  document.querySelectorAll('.menu').forEach(m => m.remove());
+  const b = e.target.closest('[data-menu]');
+  if (!b) return;
+  const m = document.createElement('div');
+  m.className = 'menu';
+  m.innerHTML = ['Rename', 'Share', 'Archive…', 'Add to Campaign', 'Export', 'Assign Ownership']
+    .map(l => `<button>${l}</button>`).join('') + '<button class="danger">Delete</button>';
+  b.parentElement.appendChild(m);
+});
+
+window.addEventListener('message', e => { if (e.data?.theme) applyTheme(e.data.theme); });
+applyTheme(new URLSearchParams(location.search).get('theme') || 'tavern');
+</script>
+</body>
+</html>

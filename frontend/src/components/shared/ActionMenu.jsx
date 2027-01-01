@@ -1,137 +1,148 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { DotsIcon, CheckIcon } from './Icons';
 
 /**
- * ActionMenu — a kebab (⋯) overflow menu.
+ * ActionMenu — the one menu style used everywhere (⋯ row menus, the account
+ * menu, menus inside modals).
  *
- * Pass an `items` array of { label, onClick, danger? }. Falsy entries are
- * skipped, so you can inline conditionals directly in the array. If no items
- * remain, the menu renders nothing — that's what makes per-viewer / per-character
- * filtering work: a viewer with no permitted actions simply gets no menu.
+ * items: array of { label, onClick, danger?, icon?, hidden?, checked?, disabled?, title? }
+ *   or { divider: true }.
+ *   Falsy entries are skipped, so conditionals can sit inline in the array. If
+ *   no clickable items remain the menu renders nothing — that's what makes
+ *   per-viewer filtering work: a viewer with no permitted actions gets no menu.
+ *   `icon` is an Icons.jsx component; it's drawn at 15px before the label.
+ *   `danger` items stay neutral at rest and turn red only on hover/focus.
+ *   `checked` (true/false) makes the item a tick-box row (menuitemcheckbox) —
+ *   used for on/off choices like a user's roles. `disabled` greys an item out
+ *   and `title` explains why on hover.
  *
- * The dropdown is rendered in a PORTAL to <body> with fixed positioning computed
- * from the button's rect. That's deliberate: when the menu lives inside a modal
- * whose body has `overflow: auto` (Campaigns manager, Admin Panel), an
- * absolutely-positioned dropdown gets clipped by that scroll box and looks like
- * it opens "behind" the modal. A body-level portal escapes every overflow/
- * stacking context, so the menu always paints on top. It right-aligns to the
- * button and flips upward near the bottom of the viewport. Closes on
- * outside-click, Escape, or any scroll (so it never drifts away from its button).
+ * Trigger, one of:
+ *   - default: a borderless ⋯ icon button (aria-label from `ariaLabel`);
+ *   - `label`: a text button with a ▾ (older call sites);
+ *   - `trigger`: any node, rendered inside the button; `triggerClassName`
+ *     styles that button (the account avatar uses this).
+ * footer: optional node shown small and grey under the items.
+ *
+ * The dropdown is portalled to <body> with fixed positioning, so a scrolling
+ * modal body can't clip it. It opens from the button's corner, flips up when
+ * there's no room below, and closes on outside press, Esc (focus returns to
+ * the button), scroll or resize. Arrow keys move between items.
  */
-export default function ActionMenu({ items, label }) {
-  const [open,   setOpen]   = useState(false);
-  const [coords, setCoords] = useState(null);  // { right, top?, bottom? } in viewport px
-  const wrapRef = useRef(null);
+export default function ActionMenu({ items, label, trigger, triggerClassName, ariaLabel = 'Actions', footer }) {
+  const [open, setOpen] = useState(false);
+  const [pos,  setPos]  = useState(null);   // { top, left, origin }
   const btnRef  = useRef(null);
   const menuRef = useRef(null);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e) => {
-      const inWrap = wrapRef.current && wrapRef.current.contains(e.target);
-      const inMenu = menuRef.current && menuRef.current.contains(e.target);
-      if (!inWrap && !inMenu) setOpen(false);
+      if (btnRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return;
+      setOpen(false);
     };
-    const onKey    = (e) => { if (e.key === 'Escape') setOpen(false); };
-    const onScroll = () => setOpen(false);   // don't let the menu drift from its button
-    document.addEventListener('mousedown', onDown);
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); setOpen(false); btnRef.current?.focus(); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const list = [...(menuRef.current?.querySelectorAll('button:not([aria-disabled="true"])') || [])];
+        if (!list.length) return;
+        e.preventDefault();
+        const i = list.indexOf(document.activeElement);
+        list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length].focus();
+      }
+    };
+    const onScroll = (e) => {
+      // Scrolling INSIDE the menu (long menus on small screens) must not close it.
+      if (menuRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', onScroll, true);   // capture: catch inner scrollers too
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onScroll);
     return () => {
-      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('pointerdown', onDown);
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onScroll);
     };
   }, [open]);
 
+  // Place the menu once it has painted and can be measured: right-aligned to
+  // the button, flipped above it if it would run off the bottom, kept on screen.
+  useLayoutEffect(() => {
+    if (!open || !btnRef.current || !menuRef.current) return;
+    const r = btnRef.current.getBoundingClientRect();
+    const m = menuRef.current.getBoundingClientRect();
+    const below = r.bottom + 6 + m.height <= window.innerHeight || r.top < m.height + 6;
+    setPos({
+      top:  below ? r.bottom + 6 : r.top - 6 - m.height,
+      left: Math.max(8, Math.min(r.right - m.width, window.innerWidth - m.width - 8)),
+      origin: below ? 'top right' : 'bottom right',
+    });
+    menuRef.current.querySelector('button:not([aria-disabled="true"])')?.focus({ preventScroll: true });
+  }, [open]);
+
   const visible = items.filter(it => it && !it.hidden);
-  if (visible.length === 0) return null;
+  if (!visible.some(it => !it.divider)) return null;
 
   const toggle = (e) => {
     e.stopPropagation();
-    if (!open && btnRef.current) {
-      const rect = btnRef.current.getBoundingClientRect();
-      const estHeight = visible.length * 38 + 12;          // rough menu height
-      const openUp = rect.bottom + estHeight > window.innerHeight && rect.top > estHeight;
-      setCoords({
-        right: Math.max(8, window.innerWidth - rect.right),
-        ...(openUp
-          ? { bottom: window.innerHeight - rect.top + 4 }
-          : { top: rect.bottom + 4 }),
-      });
-    }
+    setPos(null);
     setOpen(o => !o);
   };
 
-  return (
-    <div ref={wrapRef} style={{ position: 'relative', display: 'inline-block' }}>
-      {label ? (
-        <button ref={btnRef} type="button" className="btn-ghost" onClick={toggle}
-          aria-haspopup="menu" aria-expanded={open}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-          {label}<span style={{ fontSize: '0.7em', opacity: 0.8 }}>▾</span>
-        </button>
-      ) : (
-        <button ref={btnRef} type="button" onClick={toggle}
-          aria-haspopup="menu" aria-expanded={open} title="Actions"
-          onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--border-bright)'; e.currentTarget.style.color = 'var(--text-accent)'; }}
-          onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
-          style={{
-            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            width: '2rem', height: '1.8rem', padding: 0,
-            background: 'var(--bg-input)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--radius)',
-            color: 'var(--text-secondary)',
-            cursor: 'pointer',
-          }}>
-          {/* SVG instead of the ⋯ glyph: text characters sit on a font baseline,
-              so the dots rendered visually high. Shapes center exactly. */}
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" style={{ display: 'block' }}>
-            <circle cx="2.5"  cy="7" r="1.4" fill="currentColor" />
-            <circle cx="7"    cy="7" r="1.4" fill="currentColor" />
-            <circle cx="11.5" cy="7" r="1.4" fill="currentColor" />
-          </svg>
-        </button>
-      )}
+  let btn;
+  if (trigger) {
+    btn = (
+      <button ref={btnRef} type="button" className={triggerClassName} onClick={toggle}
+        aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel}>
+        {trigger}
+      </button>
+    );
+  } else if (label) {
+    btn = (
+      <button ref={btnRef} type="button" className="btn-ghost" onClick={toggle}
+        aria-haspopup="menu" aria-expanded={open}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+        {label}<span style={{ fontSize: '0.7em', opacity: 0.8 }}>▾</span>
+      </button>
+    );
+  } else {
+    btn = (
+      <button ref={btnRef} type="button" className="ck-icon-btn ck-dots" onClick={toggle}
+        aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel} title={ariaLabel}
+        style={{ width: 32, height: 32, padding: 0, background: open ? 'var(--bg-raised)' : undefined }}>
+        <DotsIcon size={16} />
+      </button>
+    );
+  }
 
-      {open && coords && createPortal(
-        <div ref={menuRef} role="menu" onClick={e => e.stopPropagation()} style={{
-          position: 'fixed',
-          right: coords.right,
-          ...(coords.top != null ? { top: coords.top } : { bottom: coords.bottom }),
-          minWidth: '150px',
-          background: 'var(--bg-raised)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius)',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-          padding: '0.25rem',
-          display: 'flex',
-          flexDirection: 'column',
-          // Above modal overlays (which top out around 1200) so it never hides
-          // behind the dialog it was opened from.
-          zIndex: 3000,
-        }}>
-          {visible.map((it, i) => (
-            <button key={i} type="button" role="menuitem"
-              onClick={(e) => { e.stopPropagation(); setOpen(false); it.onClick(e); }}
-              onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-input)'; }}
-              onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
-              style={{
-                background: 'none', border: 'none', textAlign: 'left',
-                font: 'inherit', fontSize: '0.8rem', cursor: 'pointer',
-                padding: '0.4rem 0.6rem', borderRadius: 'var(--radius)',
-                color: it.danger ? 'var(--red)' : 'var(--text-primary)',
-                whiteSpace: 'nowrap',
-              }}>
+  return (
+    <span className="ck" style={{ position: 'relative', display: 'inline-flex' }} onClick={e => e.stopPropagation()}>
+      {btn}
+      {open && createPortal(
+        <div ref={menuRef} role="menu" className="ck-menu" onClick={e => e.stopPropagation()}
+          style={pos
+            ? { top: pos.top, left: pos.left, transformOrigin: pos.origin }
+            : { top: 0, left: 0, visibility: 'hidden' }}>
+          {visible.map((it, i) => it.divider ? <hr key={i} /> : (
+            <button key={i} type="button"
+              role={it.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={it.checked === undefined ? undefined : !!it.checked}
+              aria-disabled={it.disabled || undefined} title={it.title || undefined}
+              className={it.danger ? 'danger' : undefined}
+              onClick={(e) => { e.stopPropagation(); if (it.disabled) return; setOpen(false); it.onClick(e); }}>
+              {it.checked !== undefined
+                ? <span className="tick">{it.checked && <CheckIcon size={15} />}</span>
+                : it.icon && <it.icon size={15} />}
               {it.label}
             </button>
           ))}
+          {footer && <div className="foot">{footer}</div>}
         </div>,
         document.body,
       )}
-    </div>
+    </span>
   );
 }

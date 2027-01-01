@@ -1,9 +1,15 @@
 /**
- * DiceTray.jsx  —  PHASE 2
+ * DiceTray.jsx
  *
- * The dice drawer + physics overlay.
+ * The dice tray + physics overlay.
  *
- *   - 🎲 in the header toggles `open`.
+ * ux-playbook round (step 7): the tray is a floating panel you can drag by its
+ * grip or header (it remembers where you left it, per device), with Dice and
+ * Macros tabs. Macros show as one list; they are still STORED as pages (the
+ * server format is unchanged) but the pages are no longer shown. The macro
+ * editor is a small window, and deleting a macro has Undo.
+ *
+ *   - The Dice button in the sheet's top bar toggles `open`.
  *   - Tapping a die adds it to a POOL (tap d6 ×3 → 3d6). A modifier stepper and
  *     a Roll button finish the throw; Clear resets.
  *   - Dice tumble on a fixed, click-through canvas; a floating card shows the
@@ -19,7 +25,8 @@ import React, { useEffect, useRef, useState, useCallback, useImperativeHandle, f
 import { createPortal } from 'react-dom';
 import DiceBox from '@3d-dice/dice-box';
 import { DIE_ICONS } from './shared/DiceFaces';
-import { LogIcon, ClearDiceIcon, PencilIcon, PlusIcon, ChevronLeftIcon } from './shared/Icons';
+import { PencilIcon, PlusIcon, XIcon, TrashIcon } from './shared/Icons';
+import Dialog from './shared/Dialog';
 import { parseNotation, evaluateGroup, parseMultiRoll } from './diceParser';
 
 const ASSET_PATH   = '/assets/dice-box/';
@@ -56,19 +63,29 @@ const FADE_MS = 600;
 const DEFAULT_DICE_COLOR = '#b1402f';
 
 // ── Macro pages ────────────────────────────────────────────────────────────
-// The tray is a fixed-width rail (see railStyle) and must STAY that size, so
-// macros are laid out one-per-row in the same column the dice occupy — no new
-// columns, no wider tray, no popout.
-//
-// SLOTS_PER_PAGE is how many slots a page shows while EDITING. It is not a
-// per-page quota: a page stores only the macros actually filled in, so page 1
-// can hold 2 and page 2 can hold 3. Outside edit mode a page renders only its
-// filled macros, so a half-used page is short rather than padded with dead
-// boxes. These ceilings mirror the server's (MACROS_PER_PAGE_MAX /
-// MACRO_PAGES_MAX in server.js) — keep the pairs in step.
-const SLOTS_PER_PAGE   = 6;
-const MACRO_PAGES_MAX  = 10;
-const MACRO_NAME_MAX   = 40;
+// Macros are stored as pages ({ macros: [...] }[]) — that's the server format.
+// The tray shows them as ONE list; a new macro goes on the last page with room,
+// or a new page. These ceilings mirror the server's (MACROS_PER_PAGE_MAX /
+// MACRO_PAGES_MAX / MACRO_NAME_MAX in server.js) — keep the pairs in step.
+const MACROS_PER_PAGE_MAX = 12;
+const MACRO_PAGES_MAX     = 10;
+const MACRO_NAME_MAX      = 40;
+
+// Where the tray sits. Kept in this browser only: a phone and a laptop want
+// different spots. null = the default corner (CSS decides).
+const POS_KEY = 'ck-dice-pos';
+const BAR_H = 56;          // the sheet's top bar; the tray stays below it
+function readPos() {
+  try { const p = JSON.parse(localStorage.getItem(POS_KEY)); return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : null; }
+  catch { return null; }
+}
+function clampPos(x, y, el) {
+  const m = 8, w = el.offsetWidth, h = el.offsetHeight;
+  return {
+    x: Math.round(Math.min(Math.max(m, x), window.innerWidth - w - m)),
+    y: Math.round(Math.min(Math.max(BAR_H + 4, y), window.innerHeight - h - m)),
+  };
+}
 
 // Client-side id for React keys only — the server re-mints anything that isn't
 // a plain token, so this is never security-bearing.
@@ -86,7 +103,7 @@ function getThemeColor() {
 }
 
 const DiceTray = forwardRef(function DiceTray(
-  { open, onClose, sheetId, characterId, diceScale = 3, onAvailabilityChange, onRollLogged, onLogOpen },
+  { open, onClose, sheetId, characterId, diceScale = 3, onAvailabilityChange, onRollLogged, showNote, withUndo },
   ref
 ) {
   const boxRef    = useRef(null);              // live DiceBox instance
@@ -100,16 +117,20 @@ const DiceTray = forwardRef(function DiceTray(
   const [rolling,       setRolling]       = useState(false);
   const [result,        setResult]        = useState(null); // { groups, modifier, total }
 
-  // ── Macro page state ───────────────────────────────────────────────────────
-  // `page` is the tray's pager position: 0 is the dice page (the original
-  // tray), 1..n are macro pages. macroPages always holds at least one page so
-  // the pager has somewhere to go and a brand-new character can author a macro
-  // without first having to create a page.
+  // ── Macro state ────────────────────────────────────────────────────────────
   const [macroPages, setMacroPages] = useState([{ macros: [] }]);
-  const [page,       setPage]       = useState(0);
-  const [editing,    setEditing]    = useState(false);
-  // The macro editor popup: { pageIdx, macroIdx (null = new slot), name, notation, error }
+  const macroPagesRef = useRef(macroPages);
+  macroPagesRef.current = macroPages;
+  const [tab,        setTab]        = useState('dice');   // 'dice' | 'macros'
+  // The macro window: { pageIdx, macroIdx (null = new), name, notation, orig, error, warn }
   const [editor,     setEditor]     = useState(null);
+
+  // Tray position (see readPos). Applied straight to the element while dragging
+  // so a drag doesn't re-render the whole tray on every pointer move.
+  const trayRef = useRef(null);
+  const posRef  = useRef(readPos());
+  const dragRef = useRef(null);
+  const [moving, setMoving] = useState(false);
 
   // ── Init the physics box ───────────────────────────────────────────────────
   const initBox = useCallback((scale) => {
@@ -233,38 +254,47 @@ const DiceTray = forwardRef(function DiceTray(
   // Whole-tree save. Optimistic: state is already updated by the caller, so a
   // failed write only costs the last edit (and logs) rather than reverting the
   // UI under the user's hands mid-edit.
+  const saveCount = useRef(0);   // lets a macro Undo tell whether a save went out meanwhile
   const saveMacros = useCallback((pages) => {
-    if (!characterId) return;
-    fetch(`/api/characters/${characterId}/macros`, {
+    if (!characterId) return Promise.resolve(false);
+    saveCount.current += 1;
+    return fetch(`/api/characters/${characterId}/macros`, {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pages }),
-    }).catch((e) => console.error('[dice] macro save failed:', e));
+    })
+      .then((r) => r.ok)
+      .catch((e) => { console.error('[dice] macro save failed:', e); return false; });
   }, [characterId]);
 
   // Single mutation path for the macro tree: apply, then persist. Every caller
   // (add / edit / delete / page add / page remove) goes through this so no code
   // path can change macros in state and forget to write them.
+  // Pages are invisible now, so an emptied page is dropped rather than kept as
+  // a gap (always at least one page, so there's somewhere to add to).
   const commitMacros = useCallback((next) => {
-    setMacroPages(next);
-    saveMacros(next);
+    const kept = next.filter((pg) => pg.macros.length);
+    const pages = kept.length ? kept : [{ macros: [] }];
+    setMacroPages(pages);
+    saveMacros(pages);
   }, [saveMacros]);
 
-  // ── Escape closes the drawer ───────────────────────────────────────────────
+  // ── Escape: from the inside out ────────────────────────────────────────────
+  // A window (the macro editor, Files), a menu or the roll log handles its own
+  // Esc first; only when none is open does Esc reach the tray. Then it clears
+  // the result card first, and closes the tray on the next press.
   useEffect(() => {
     if (!open) return undefined;
-    // With the macro editor popup open, Escape dismisses the popup rather than
-    // the whole tray — closing the tray out from under an open dialog would
-    // discard an in-progress edit with no way to get back to it.
     const onKey = (e) => {
-      if (e.key !== 'Escape') return;
-      if (editor) setEditor(null);
+      if (e.key !== 'Escape' || e.defaultPrevented || editor) return;
+      if (document.querySelector('.ck-dlg, .ck-fv, .ck-menu, .ck-rl.open')) return;
+      if (result) setResult(null);
       else onClose?.();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, editor]);
+  }, [open, onClose, editor, result]);
 
   // ── Remove dice with a fade (used by close, Clear, and auto-timeout) ───────
   // dice-box's clear() is instant; to fade, we transition the canvas opacity to
@@ -509,7 +539,8 @@ const DiceTray = forwardRef(function DiceTray(
         groups:    combinedDice,             // flat dict for single-roll compat
         modifier:  segments.length === 1 ? segments[0].parsed.modifier : 0,
         total:     grandTotal,
-        label:     sourceLabel ? `${sourceLabel} · ${notationStr}` : notationStr,
+        label:     sourceLabel || '',        // macro name, if any
+        notation:  notationStr,               // what was rolled, always shown
         isMulti:   segments.length > 1,
       });
       logRoll(
@@ -532,23 +563,19 @@ const DiceTray = forwardRef(function DiceTray(
   }, [rolling, fadeAndClear, logRoll]);
 
   // ── Macro actions ──────────────────────────────────────────────────────────
-  const macroPageIdx = page - 1;                 // page 0 is the dice page
-  const onMacroPage  = page > 0;
-  const currentPage  = macroPages[macroPageIdx] || { macros: [] };
-  const totalPages   = macroPages.length + 1;    // dice page + macro pages
+  // One flat list for the tray; each item remembers where it lives in the pages.
+  const macroList = macroPages.flatMap((pg, pageIdx) => pg.macros.map((m, macroIdx) => ({ ...m, pageIdx, macroIdx })));
+  const roomPage = macroPages.findIndex((pg) => pg.macros.length < MACROS_PER_PAGE_MAX);
+  const canAddMacro = roomPage >= 0 || macroPages.length < MACRO_PAGES_MAX;
 
-  // Clamp the pager if pages disappear (e.g. the last page is deleted, or a
-  // reload returns fewer pages than the one we were sitting on).
-  useEffect(() => {
-    setPage((p) => Math.min(p, macroPages.length));
-  }, [macroPages.length]);
+  const openEditor = (m) => setEditor(m
+    ? { pageIdx: m.pageIdx, macroIdx: m.macroIdx, name: m.name, notation: m.notation, orig: `${m.name}|${m.notation}`, error: '' }
+    : { pageIdx: null, macroIdx: null, name: '', notation: '', orig: '|', error: '' });
 
-  // Leaving a macro page drops edit mode: edit is a per-visit posture, and
-  // returning to a page later expecting it to be "live" and getting an editor
-  // instead is how you accidentally rewrite a macro you meant to roll.
-  const goToPage = (next) => {
-    setPage(next);
-    setEditing(false);
+  // Close the macro window. Esc, × and a click outside never drop typed changes.
+  const closeEditor = (force) => {
+    if (!editor) return;
+    if (!force && `${editor.name}|${editor.notation}` !== editor.orig) { setEditor({ ...editor, warn: true }); return; }
     setEditor(null);
   };
 
@@ -556,112 +583,144 @@ const DiceTray = forwardRef(function DiceTray(
     if (!editor) return;
     const name     = editor.name.trim().slice(0, MACRO_NAME_MAX);
     const notation = editor.notation.trim();
-    if (!notation) { setEditor({ ...editor, error: 'Enter a roll notation' }); return; }
+    if (!notation) { setEditor({ ...editor, error: 'Type the dice to roll, like 1d8+1d6.' }); return; }
     // Validate through the SAME parser the roll uses, so a macro that saves is a
-    // macro that rolls — catching it here beats a button that silently does
-    // nothing at the table.
+    // macro that rolls.
     try {
       parseMultiRoll(notation);
     } catch (e) {
       setEditor({ ...editor, error: e.message });
       return;
     }
-    const next = macroPages.map((pg, i) => {
-      if (i !== editor.pageIdx) return pg;
-      const macros = [...pg.macros];
-      if (editor.macroIdx === null) macros.push({ id: macroId(), name: name || notation, notation });
-      else macros[editor.macroIdx] = { ...macros[editor.macroIdx], name: name || notation, notation };
-      return { ...pg, macros };
-    });
+    let next;
+    if (editor.macroIdx === null) {
+      const item = { id: macroId(), name: name || notation, notation };
+      next = roomPage >= 0
+        ? macroPages.map((pg, i) => (i === roomPage ? { ...pg, macros: [...pg.macros, item] } : pg))
+        : [...macroPages, { macros: [item] }];
+    } else {
+      next = macroPages.map((pg, i) => {
+        if (i !== editor.pageIdx) return pg;
+        const macros = [...pg.macros];
+        macros[editor.macroIdx] = { ...macros[editor.macroIdx], name: name || notation, notation };
+        return { ...pg, macros };
+      });
+    }
     commitMacros(next);
     setEditor(null);
   };
 
+  // Delete with Undo: the macro leaves the list now, the save waits for the
+  // note to go. Both steps work on the CURRENT list (not a snapshot), so an
+  // edit made in those 5 seconds isn't lost.
   const deleteMacro = () => {
     if (!editor || editor.macroIdx === null) return;
-    const next = macroPages.map((pg, i) => (
-      i === editor.pageIdx
-        ? { ...pg, macros: pg.macros.filter((_, j) => j !== editor.macroIdx) }
-        : pg
-    ));
-    commitMacros(next);
+    const { pageIdx, macroIdx } = editor;
+    const item = macroPages[pageIdx]?.macros[macroIdx];
+    if (!item) return;
     setEditor(null);
-  };
-
-  const addPage = () => {
-    if (macroPages.length >= MACRO_PAGES_MAX) return;
-    commitMacros([...macroPages, { macros: [] }]);
-    setPage(macroPages.length + 1);              // land on the page just created
-  };
-
-  // Only an EMPTY page can be removed — deleting a page full of macros from a
-  // 20px button with no undo is a footgun; empty the page first.
-  const removePage = () => {
-    if (macroPages.length <= 1 || currentPage.macros.length) return;
-    commitMacros(macroPages.filter((_, i) => i !== macroPageIdx));
-    setPage(Math.max(1, page - 1));
+    const without = (pages) => pages.map((pg) => ({ ...pg, macros: pg.macros.filter((m) => m !== item && m.id !== item.id) }));
+    let savesAtDelete = 0;
+    const apply = () => { savesAtDelete = saveCount.current; setMacroPages((pages) => without(pages)); };
+    // Undo puts the macro back. Nothing needs sending unless another macro
+    // change was saved in the meantime (that save left this one out).
+    const revert = () => {
+      const pages = macroPagesRef.current.map((pg) => ({ ...pg, macros: [...pg.macros] }));
+      const pg = pages[Math.min(pageIdx, pages.length - 1)] || (pages[0] = { macros: [] });
+      if (!pg.macros.some((m) => m.id === item.id)) pg.macros.splice(Math.min(macroIdx, pg.macros.length), 0, item);
+      if (saveCount.current !== savesAtDelete) commitMacros(pages);
+      else setMacroPages(pages);
+    };
+    if (withUndo) {
+      withUndo(`Deleted ${item.name}`, {
+        apply, revert,
+        commit: () => {
+          const kept = macroPagesRef.current.filter((pg) => pg.macros.length);
+          return saveMacros(kept.length ? kept : [{ macros: [] }]);
+        },
+        failText: "Couldn't delete that macro. It's back.",
+      });
+    } else {
+      commitMacros(without(macroPages));
+    }
   };
 
   // Expose rollFromNotation to CharacterSheet via the forwarded ref.
   // CharacterSheet passes it down to RollLog as onRollCommand.
   useImperativeHandle(ref, () => ({ rollFromNotation }), [rollFromNotation]);
 
-  // ── Styles (inline, app CSS variables to match sheet chrome) ───────────────
-  // Rail dimensions are ~10% smaller than the original tray.
-  const railStyle = {
-    position: 'fixed', left: 12, top: 72, zIndex: 1500,
-    display: open ? 'flex' : 'none', flexDirection: 'column', gap: 7,
-    width: 83, padding: '9px 7px',
-    background: 'var(--bg-surface)', border: '1px solid var(--border)',
-    borderRadius: 6, boxShadow: '0 6px 24px rgba(0,0,0,0.45)',
-    maxHeight: 'calc(100vh - 88px)', overflowY: 'auto',
-  };
-  // display:flex + center is what actually centers the die icon AND the −/+
-  // glyphs inside their boxes.
-  const dieBtnStyle = {
-    position: 'relative', height: 40, borderRadius: 6, cursor: 'pointer',
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    border: '1px solid var(--border)', background: 'var(--bg-raised, rgba(255,255,255,0.06))',
-    color: 'var(--text-primary)', fontFamily: 'var(--font-display)', fontWeight: 700,
-    fontSize: '0.75rem', letterSpacing: '0.03em', lineHeight: 1,
-  };
-  const badgeStyle = {
-    position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, padding: '0 4px',
-    borderRadius: 9, background: 'var(--accent, #b48c3c)', color: '#1a1410',
-    fontFamily: 'var(--font-mono)', fontSize: '0.62rem', fontWeight: 700,
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-  };
+  // ── Moving the tray ────────────────────────────────────────────────────────
+  // Drag the grip or the header (not its buttons). preventDefault on
+  // pointerdown matters: without it the browser starts a text selection or its
+  // own drag under the pointer and cancels ours after a few pixels.
+  const place = useCallback(() => {
+    const el = trayRef.current, p = posRef.current;
+    if (!el || !p) return;
+    const c = clampPos(p.x, p.y, el);
+    Object.assign(el.style, { left: `${c.x}px`, top: `${c.y}px`, right: 'auto', bottom: 'auto' });
+  }, []);
+  useEffect(() => { if (open) place(); }, [open, tab, place]);
+  useEffect(() => {
+    const onResize = () => place();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [place]);
 
-  // Pager / small utility button — deliberately smaller than a die button so
-  // the chrome never competes with the content.
-  const pagerBtnStyle = {
-    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    width: 20, height: 20, padding: 0, borderRadius: 4, cursor: 'pointer',
-    border: '1px solid var(--border)', background: 'transparent',
-    color: 'var(--text-dim)', lineHeight: 1,
+  const onGrabDown = (e) => {
+    if (e.button > 0 || e.target.closest('button:not([data-grab])')) return;
+    const el = trayRef.current; if (!el) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    dragRef.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, id: e.pointerId, moved: false };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
   };
-  // Macro buttons are full-rail-width and single-row: the rail's width is fixed
-  // (requirement — the tray must not grow in any direction), so a long name is
-  // clipped with an ellipsis and the full text lives in `title`.
-  const macroBtnStyle = (isEditing) => ({
-    height: 32, borderRadius: 6, cursor: 'pointer', padding: '0 5px',
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    border: `1px solid ${isEditing ? 'var(--accent, #b48c3c)' : 'var(--border)'}`,
-    background: 'var(--bg-raised, rgba(255,255,255,0.06))',
-    color: 'var(--text-primary)', fontFamily: 'var(--font-display)',
-    fontWeight: 700, fontSize: '0.62rem', letterSpacing: '0.02em', lineHeight: 1,
-    overflow: 'hidden',
-  });
-  const macroLabelStyle = {
-    display: 'block', width: '100%', textAlign: 'center',
-    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+  const onGrabMove = (e) => {
+    const d = dragRef.current, el = trayRef.current;
+    if (!d || !el || e.pointerId !== d.id) return;
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4) return;   // a tap is not a drag
+    if (!d.moved) { d.moved = true; setMoving(true); }
+    posRef.current = clampPos(e.clientX - d.dx, e.clientY - d.dy, el);
+    place();
   };
-  const macroInputStyle = {
-    width: '100%', boxSizing: 'border-box', padding: '7px 9px',
-    borderRadius: 'var(--radius, 4px)', border: '1px solid var(--border)',
-    background: 'var(--bg-input, var(--bg-raised))', color: 'var(--text-primary)',
-    fontFamily: 'var(--font-mono)', fontSize: '0.8rem',
+  const onGrabEnd = (e) => {
+    const d = dragRef.current;
+    if (!d || e.pointerId !== d.id) return;
+    dragRef.current = null;
+    if (d.moved) {
+      setMoving(false);
+      try { localStorage.setItem(POS_KEY, JSON.stringify(posRef.current)); } catch { /* private mode */ }
+    }
   };
+  // Arrow keys on the grip move the tray (Shift = bigger steps).
+  const onGripKey = (e) => {
+    const step = e.shiftKey ? 48 : 16;
+    const k = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    const el = trayRef.current;
+    if (!k || !el) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    posRef.current = clampPos(r.left + k[0], r.top + k[1], el);
+    place();
+    try { localStorage.setItem(POS_KEY, JSON.stringify(posRef.current)); } catch { /* private mode */ }
+  };
+  const grab = { onPointerDown: onGrabDown, onPointerMove: onGrabMove, onPointerUp: onGrabEnd, onPointerCancel: onGrabEnd };
+
+  const diceLine = (dice, mod, size = 16) => (
+    <div className="ck-dice">
+      {Object.entries(dice || {})
+        .sort((a, b) => parseInt(a[0].slice(1), 10) - parseInt(b[0].slice(1), 10))
+        .map(([d, vals]) => {
+          const Glyph = DIE_ICONS[d];
+          return <span key={d} title={d}>{Glyph ? <Glyph size={size} /> : d}{vals.join(', ')}</span>;
+        })}
+      {mod ? <span>{mod > 0 ? '+' : '−'}{Math.abs(mod)}</span> : null}
+    </div>
+  );
+
+  const poolLabel = [
+    ...availableDice.filter((d) => pool[d]).map((d) => `${pool[d]}${d}`),
+    ...Object.keys(pool).filter((d) => pool[d] && !availableDice.includes(d)).map((d) => `${pool[d]}${d}`),
+  ].join(' + ') + (poolCount && modifier ? (modifier > 0 ? ` + ${modifier}` : ` − ${-modifier}`) : '');
 
   // Portal the entire overlay to document.body. .sheet-root sets
   // container-type: inline-size, which makes it a containing block for fixed
@@ -674,300 +733,134 @@ const DiceTray = forwardRef(function DiceTray(
       <div id="dice-box" aria-hidden="true"
         style={{ position: 'fixed', inset: 0, zIndex: 2000, pointerEvents: 'none' }} />
 
-      {/* The drawer rail */}
-      <div style={railStyle} role="dialog" aria-label="Dice tray">
-
-        {/* Pager — page 0 is the dice page, 1..n are macro pages. Always
-            rendered so the macro pages are discoverable; the chevrons wrap
-            around so you can reach either end from either direction in a rail
-            this narrow. */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          gap: 2, paddingBottom: 6, borderBottom: '1px solid var(--border)' }}>
-          <button type="button" onClick={() => goToPage((page - 1 + totalPages) % totalPages)}
-            title="Previous page" aria-label="Previous page" style={pagerBtnStyle}>
-            <ChevronLeftIcon size={14} />
-          </button>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
-            color: 'var(--text-dim)', letterSpacing: '0.04em' }}>
-            {page === 0 ? 'DICE' : `M${page}/${macroPages.length}`}
-          </span>
-          <button type="button" onClick={() => goToPage((page + 1) % totalPages)}
-            title="Next page" aria-label="Next page" style={pagerBtnStyle}>
-            <ChevronLeftIcon size={14} style={{ transform: 'rotate(180deg)' }} />
-          </button>
-        </div>
-
-        {/* ── Macro page ─────────────────────────────────────────────────── */}
-        {onMacroPage ? (
-          <>
-            {currentPage.macros.map((m, i) => (
-              <button key={m.id || i} type="button"
-                onClick={() => (editing
-                  ? setEditor({ pageIdx: macroPageIdx, macroIdx: i, name: m.name, notation: m.notation, error: '' })
-                  : rollFromNotation(m.notation, m.name))}
-                disabled={!editing && rolling}
-                /* title carries the full name + notation: the rail is too
-                   narrow to show a long name, so hover/long-press is how you
-                   confirm what a truncated button actually rolls. */
-                title={`${m.name} — ${m.notation}${editing ? ' (click to edit)' : ''}`}
-                style={macroBtnStyle(editing)}>
-                <span style={macroLabelStyle}>{m.name}</span>
-              </button>
-            ))}
-
-            {/* Empty slots — edit mode only. Outside edit mode a half-filled
-                page renders short rather than padded with dead boxes. */}
-            {editing && Array.from({ length: Math.max(0, SLOTS_PER_PAGE - currentPage.macros.length) }, (_, i) => (
-              <button key={`empty-${i}`} type="button"
-                onClick={() => setEditor({ pageIdx: macroPageIdx, macroIdx: null, name: '', notation: '', error: '' })}
-                title="Add a macro" aria-label="Add a macro"
-                style={{ ...macroBtnStyle(true), borderStyle: 'dashed', color: 'var(--text-dim)' }}>
-                <PlusIcon size={12} />
-              </button>
-            ))}
-
-            {!editing && currentPage.macros.length === 0 && (
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.58rem',
-                color: 'var(--text-dim)', textAlign: 'center', padding: '8px 0', lineHeight: 1.4 }}>
-                No macros — tap ✎
-              </div>
-            )}
-
-            {/* Page add/remove, edit mode only */}
-            {editing && (
-              <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
-                <button type="button" onClick={addPage} title="Add a macro page"
-                  disabled={macroPages.length >= MACRO_PAGES_MAX}
-                  style={{ ...pagerBtnStyle, opacity: macroPages.length >= MACRO_PAGES_MAX ? 0.4 : 1 }}>
-                  <PlusIcon size={12} />
-                </button>
-                <button type="button" onClick={removePage}
-                  title={currentPage.macros.length ? 'Empty this page first' : 'Remove this page'}
-                  disabled={macroPages.length <= 1 || currentPage.macros.length > 0}
-                  style={{ ...pagerBtnStyle, fontSize: '0.8rem',
-                    opacity: (macroPages.length <= 1 || currentPage.macros.length) ? 0.4 : 1 }}>−</button>
-              </div>
-            )}
-
-            {/* Edit toggle, at the bottom of the macro page */}
-            <button type="button" onClick={() => { setEditing(e => !e); setEditor(null); }}
-              title={editing ? 'Done editing' : 'Edit macros'}
-              aria-pressed={editing}
-              style={{ height: 30, borderRadius: 6, cursor: 'pointer',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-                border: `1px solid ${editing ? 'var(--accent, #b48c3c)' : 'var(--border)'}`,
-                background: editing ? 'var(--accent-glow, rgba(180,140,60,0.18))' : 'transparent',
-                color: editing ? 'var(--text-accent)' : 'var(--text-dim)',
-                fontFamily: 'var(--font-mono)', fontSize: '0.58rem', letterSpacing: '0.05em' }}>
-              <PencilIcon size={12} />{editing ? 'DONE' : 'EDIT'}
+      {open && (
+        <div ref={trayRef} className={'ck-dt ck' + (moving ? ' moving' : '')} role="dialog" aria-label="Dice">
+          <div className="ck-dt-grip" data-grab tabIndex={0} role="button" title="Drag to move"
+            aria-label="Move the dice tray. Arrow keys move it." onKeyDown={onGripKey} {...grab} />
+          <div className="ck-dt-h" data-grab {...grab}>
+            <span className="ck-seg" role="tablist">
+              <button type="button" role="tab" aria-selected={tab === 'dice'} aria-pressed={tab === 'dice'} onClick={() => setTab('dice')}>Dice</button>
+              <button type="button" role="tab" aria-selected={tab === 'macros'} aria-pressed={tab === 'macros'} onClick={() => setTab('macros')}>Macros</button>
+            </span>
+            <button type="button" className="ck-icon-btn" onClick={onClose} aria-label="Close dice" title="Close">
+              <XIcon size={16} />
             </button>
-          </>
-        ) : (
-        <>
-        {availableDice.map((d) => {
-          const count = pool[d] || 0;
-          const Glyph = DIE_ICONS[d];           // icon if we have one for this die
-          const num   = String(d).replace(/\D/g, '');
-          return (
-            <button key={d} type="button" onClick={() => addDie(d)} style={dieBtnStyle}
-              title={d} aria-label={d}>
-              {Glyph ? <Glyph size={30} /> : num}
-              {count > 0 && <span style={badgeStyle}>{count}</span>}
-            </button>
-          );
-        })}
-
-        {/* Modifier stepper */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center',
-          marginTop: 4, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
-          <button type="button" onClick={() => setModifier((m) => m - 1)}
-            style={{ ...dieBtnStyle, padding: 0, minWidth: 20, height: 20, width: 20, fontSize: '0.75rem' }}>−</button>
-          <span style={{ padding: 4, fontFamily: 'var(--font-mono)', fontSize: '0.8rem', color: 'var(--text-primary)' }}>
-            {modifier >= 0 ? `+${modifier}` : modifier}
-          </span>
-          <button type="button" onClick={() => setModifier((m) => m + 1)}
-            style={{ ...dieBtnStyle, padding: 0, minWidth: 20, height: 20, width: 20, fontSize: '0.75rem' }}>+</button>
-        </div>
-
-        {/* Assembled notation */}
-        <div style={{ minHeight: 16, fontFamily: 'var(--font-mono)', fontSize: '0.62rem',
-          color: 'var(--text-dim)', textAlign: 'center', wordBreak: 'break-word' }}>
-          {notationLabel || '—'}
-        </div>
-
-        {/* Roll + Clear/Log row */}
-        <button type="button" onClick={roll} disabled={poolCount === 0 || rolling}
-          style={{ height: 36, borderRadius: 6, cursor: poolCount === 0 ? 'default' : 'pointer',
-            border: '1px solid var(--accent, #b48c3c)',
-            background: poolCount === 0 ? 'transparent' : 'var(--accent-glow, rgba(180,140,60,0.18))',
-            color: 'var(--text-accent)', fontFamily: 'var(--font-display)', fontWeight: 700,
-            opacity: poolCount === 0 ? 0.45 : 1, letterSpacing: '0.05em' }}>
-          {rolling ? '…' : 'Roll'}
-        </button>
-        </>
-        )}
-
-        {/* Bottom utility row: clear dice | open log.
-            Ghost-styled (no box) so they read as secondary controls — the boxed
-            look would compete with the die buttons above. */}
-        <div style={{ display: 'flex', gap: 6, marginTop: 2, justifyContent: 'space-around' }}>
-          <button type="button" onClick={clearPool} title="Clear dice"
-            aria-label="Clear dice"
-            style={{ background: 'none', border: 'none', cursor: 'pointer',
-              padding: 4, color: 'var(--text-dim)',
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-            <ClearDiceIcon size={20} />
-          </button>
-          <button type="button" onClick={onLogOpen} title="Roll log"
-            aria-label="Roll log"
-            style={{ background: 'none', border: 'none', cursor: 'pointer',
-              padding: 4, color: 'var(--text-dim)',
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-            <LogIcon size={20} />
-          </button>
-        </div>
-      </div>
-
-      {/* Macro editor popup. A centred overlay, NOT an inline panel — the rail
-          is 83px wide and must not grow, so the name/notation form lives above
-          it rather than inside it. */}
-      {editor && (
-        <div onClick={() => setEditor(null)}
-          style={{ position: 'fixed', inset: 0, zIndex: 2200,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            background: 'rgba(0,0,0,0.55)', padding: 16 }}>
-          <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Edit macro"
-            style={{ width: '100%', maxWidth: 320, background: 'var(--bg-surface)',
-              border: '1px solid var(--border)', borderRadius: 8, padding: 16,
-              boxShadow: '0 10px 40px rgba(0,0,0,0.5)',
-              display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.62rem',
-              color: 'var(--text-dim)', letterSpacing: '0.08em' }}>
-              {editor.macroIdx === null ? 'NEW MACRO' : 'EDIT MACRO'}
-            </div>
-
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4,
-              fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)' }}>
-              NAME
-              <input autoFocus value={editor.name} maxLength={MACRO_NAME_MAX}
-                onChange={(e) => setEditor({ ...editor, name: e.target.value })}
-                placeholder="Sword Attack" style={macroInputStyle} />
-            </label>
-
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4,
-              fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)' }}>
-              ROLL NOTATION
-              <input value={editor.notation}
-                onChange={(e) => setEditor({ ...editor, notation: e.target.value, error: '' })}
-                onKeyDown={(e) => { if (e.key === 'Enter') saveEditor(); }}
-                placeholder="2d6+3" style={macroInputStyle} />
-            </label>
-
-            {editor.error && (
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.62rem',
-                color: 'var(--danger, #c0554a)' }}>
-                {editor.error}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 2 }}>
-              {editor.macroIdx !== null && (
-                <button type="button" onClick={deleteMacro}
-                  style={{ marginRight: 'auto', padding: '7px 12px', borderRadius: 'var(--radius, 4px)',
-                    cursor: 'pointer', border: '1px solid var(--danger, #c0554a)',
-                    background: 'transparent', color: 'var(--danger, #c0554a)',
-                    fontFamily: 'var(--font-mono)', fontSize: '0.65rem' }}>
-                  Delete
-                </button>
-              )}
-              <button type="button" onClick={() => setEditor(null)}
-                style={{ padding: '7px 12px', borderRadius: 'var(--radius, 4px)', cursor: 'pointer',
-                  border: '1px solid var(--border)', background: 'transparent',
-                  color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.65rem' }}>
-                Cancel
-              </button>
-              <button type="button" onClick={saveEditor}
-                style={{ padding: '7px 14px', borderRadius: 'var(--radius, 4px)', cursor: 'pointer',
-                  border: '1px solid var(--accent, #b48c3c)',
-                  background: 'var(--accent-glow, rgba(180,140,60,0.18))',
-                  color: 'var(--text-accent)', fontFamily: 'var(--font-mono)', fontSize: '0.65rem' }}>
-                Save
-              </button>
-            </div>
           </div>
+
+          {tab === 'dice' ? (
+            <>
+              <div className="ck-dt-dice">
+                {availableDice.map((d) => {
+                  const count = pool[d] || 0;
+                  const Glyph = DIE_ICONS[d];
+                  return (
+                    <button key={d} type="button" className={'ck-die' + (count ? ' on' : '')} onClick={() => addDie(d)}
+                      title={d} aria-label={`Add a ${d}`}>
+                      {Glyph ? <Glyph size={30} /> : <span className="num">{d}</span>}
+                      {count > 0 && <span className="n">{count}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="ck-dt-mod">
+                <span className="l">Modifier</span>
+                <button type="button" className="ck-icon-btn" onClick={() => setModifier((m) => m - 1)} aria-label="Lower the modifier">−</button>
+                <span className="v">{modifier > 0 ? `+${modifier}` : modifier}</span>
+                <button type="button" className="ck-icon-btn" onClick={() => setModifier((m) => m + 1)} aria-label="Raise the modifier">+</button>
+              </div>
+              <div className="ck-dt-pool">{poolCount ? <code>{poolLabel}</code> : 'Tap dice to add them'}</div>
+              <div className="ck-dt-act">
+                {(poolCount > 0 || modifier !== 0) && <button type="button" className="ck-ghost" onClick={clearPool}>Clear</button>}
+                <button type="button" className="ck-primary" onClick={roll} disabled={poolCount === 0 || rolling}>
+                  {rolling ? 'Rolling…' : 'Roll'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {macroList.length ? (
+                <div className="ck-dt-ms">
+                  {macroList.map((m) => (
+                    <div key={m.id || `${m.pageIdx}-${m.macroIdx}`} className="ck-dt-m">
+                      <button type="button" className="go" onClick={() => rollFromNotation(m.notation, m.name)} disabled={rolling}
+                        title={`Roll ${m.name}`}>
+                        <span className="t">{m.name}</span>
+                        <code>{m.notation}</code>
+                      </button>
+                      <button type="button" className="ck-icon-btn" onClick={() => openEditor(m)} aria-label={`Edit ${m.name}`} title="Edit">
+                        <PencilIcon size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="ck-dt-empty">No macros yet. A macro is a roll you use often, like a weapon attack.</p>
+              )}
+              <button type="button" className="ck-ghost new" onClick={() => openEditor(null)} disabled={!canAddMacro}
+                title={canAddMacro ? undefined : 'That is the most macros a character can have.'}>
+                <PlusIcon size={14} />New macro
+              </button>
+            </>
+          )}
         </div>
       )}
 
-      {/* Floating result — near where the dice land (screen centre). */}
-      {result && (
-        <div onClick={() => setResult(null)}
-          style={{ position: 'fixed', left: '50%', top: '42%', transform: 'translate(-50%, -50%)',
-            zIndex: 2100, pointerEvents: 'auto', cursor: 'pointer',
-            background: 'var(--bg-surface)', border: '1px solid var(--accent, #b48c3c)',
-            borderRadius: 8, padding: '12px 18px', minWidth: 140, textAlign: 'center',
-            boxShadow: '0 10px 40px rgba(0,0,0,0.5)' }}>
-          {/* Notation label — shown for command-bar rolls */}
-          {result.label && (
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem',
-              color: 'var(--text-dim)', marginBottom: 6, letterSpacing: '0.05em' }}>
-              {result.label}
+      {/* The macro window. */}
+      {editor && (
+        <Dialog title={editor.macroIdx === null ? 'New macro' : 'Edit macro'} size="sm" onClose={() => closeEditor()}
+          footer={<>
+            {editor.warn && <span className="hint">You have changes here. Use Cancel to drop them.</span>}
+            {editor.macroIdx !== null && !editor.warn && (
+              <button type="button" className="ck-ghost quiet-danger" style={{ marginRight: 'auto' }} onClick={deleteMacro}>
+                <TrashIcon size={14} />Delete
+              </button>
+            )}
+            <button type="button" className="ck-ghost" onClick={() => closeEditor(true)}>Cancel</button>
+            <button type="button" className="ck-primary" onClick={saveEditor} disabled={!editor.notation.trim()}>Save</button>
+          </>}>
+          <div className="ck-dt-form">
+            <label className="ck-lbl" htmlFor="mc-name">Name</label>
+            <div className="ck-field">
+              <input id="mc-name" autoFocus autoComplete="off" maxLength={MACRO_NAME_MAX} placeholder="Like Sword attack"
+                value={editor.name}
+                onChange={(e) => setEditor({ ...editor, name: e.target.value, warn: false })}
+                onKeyDown={(e) => { if (e.key === 'Enter') saveEditor(); }} />
             </div>
-          )}
+            <label className="ck-lbl" htmlFor="mc-not">Dice to roll</label>
+            <div className="ck-field mono">
+              <input id="mc-not" autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="1d8+1d6"
+                value={editor.notation}
+                onChange={(e) => setEditor({ ...editor, notation: e.target.value, error: '', warn: false })}
+                onKeyDown={(e) => { if (e.key === 'Enter') saveEditor(); }} />
+            </div>
+            {editor.error
+              ? <p className="ck-err">{editor.error}</p>
+              : <p className="ck-hint">Any roll the roll log understands, like 2d6+3.</p>}
+          </div>
+        </Dialog>
+      )}
 
+      {/* The result card, near where the dice land. */}
+      {result && (
+        <div className="ck-roll ck" role="status" onClick={() => setResult(null)} title="Click to dismiss">
+          {result.label && <div className="lbl">{result.label}</div>}
           {result.isMulti ? (
-            /* Multi-roll: show each segment's notation + dice + total separately */
-            <div style={{ display: 'flex', gap: 0, alignItems: 'stretch', justifyContent: 'center' }}>
+            <div className="segs">
               {result.segments.map((seg, i) => (
-                <div key={i} style={{
-                  minWidth: 60, padding: '0 12px',
-                  borderRight: i < result.segments.length - 1 ? '1px solid var(--border)' : 'none',
-                }}>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
-                    color: 'var(--text-dim)', marginBottom: 2 }}>
-                    {seg.notation}
-                  </div>
-                  {Object.entries(seg.dice)
-                    .sort((a, b) => parseInt(a[0].slice(1), 10) - parseInt(b[0].slice(1), 10))
-                    .map(([die, vals]) => (
-                      <div key={die} style={{ fontFamily: 'var(--font-mono)', fontSize: '0.68rem',
-                        color: 'var(--text-dim)' }}>
-                        {die}: {vals.join(', ')}
-                      </div>
-                    ))}
-                  {seg.modifier !== 0 && (
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.68rem', color: 'var(--text-dim)' }}>
-                      mod {seg.modifier > 0 ? `+${seg.modifier}` : seg.modifier}
-                    </div>
-                  )}
-                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700,
-                    fontSize: '1.6rem', color: 'var(--text-accent)', lineHeight: 1, marginTop: 2 }}>
-                    {seg.total}
-                  </div>
+                <div key={i} className="seg">
+                  <code>{seg.notation}</code>
+                  <div className="tot">{seg.total}</div>
+                  {diceLine(seg.dice, seg.modifier, 14)}
                 </div>
               ))}
             </div>
           ) : (
-            /* Single roll: original layout */
             <>
-              {Object.entries(result.groups)
-                .sort((a, b) => parseInt(a[0].slice(1), 10) - parseInt(b[0].slice(1), 10))
-                .map(([die, vals]) => (
-                  <div key={die} style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem',
-                    color: 'var(--text-dim)' }}>
-                    {die}: {vals.join(', ')}
-                  </div>
-                ))}
-              {result.modifier !== 0 && (
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-                  mod {result.modifier > 0 ? `+${result.modifier}` : result.modifier}
-                </div>
-              )}
-              <div style={{ marginTop: 4, fontFamily: 'var(--font-display)', fontWeight: 700,
-                fontSize: '1.8rem', color: 'var(--text-accent)', lineHeight: 1 }}>
-                {result.total}
-              </div>
+              <div className="tot">{result.total}</div>
+              {diceLine(result.groups, result.modifier)}
             </>
           )}
+          {result.notation && !result.isMulti && <code className="not">{result.notation}</code>}
         </div>
       )}
     </>,

@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World settings v2 (proposal)</title>
+<!-- Real stylesheet (fonts, themes, the committed ck- and ck-w classes). New
+     pieces below are prefixed ck-ws and move into index.css when built. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101e">
+<style>
+/* The world page sits behind the window, like in the app. */
+.behind { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+
+/* ── Window: wider than the Admin one, a section list on the left ── */
+.ck-dlg.ws { width: min(880px, calc(100vw - 2rem)); height: min(700px, calc(100vh - 3rem)); }
+.ck-ws { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 208px minmax(0, 1fr); }
+.ck-ws-nav { overflow-y: auto; overscroll-behavior: contain; padding: .5rem .5rem 1rem 1rem; }
+.ck-ws-nav .ck-w-sec { padding-top: .9rem; font-size: .9rem; }
+.ck-ws-nav .ck-w-sec:first-child { padding-top: .25rem; }
+.ck-ws-nav .n.todo { color: var(--bg-deep); background: var(--accent); border-radius: var(--pill); padding: 0 .45rem; font-size: .78rem; line-height: 1.5; }
+.ck-ws-pane { min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.ck-ws-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .5rem 1.5rem 1.5rem 1rem; }
+.ck-ws-body h3 { font-family: var(--font-body); font-size: 1.2rem; font-weight: 600; letter-spacing: 0; color: var(--text-primary); margin: .35rem 0 .2rem; }
+.ck-ws-intro { color: var(--text-secondary); font-size: .98rem; line-height: 1.5; margin: 0 0 1rem; max-width: 60ch; }
+.ck-ws-foot { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; padding: .6rem 1.5rem 1.1rem 1rem; }
+.ck-ws-foot .hint { margin-right: auto; color: var(--text-secondary); font-size: .92rem; }
+.ck-ws-h4 { display: flex; align-items: baseline; gap: .5rem; font-size: 1.02rem; font-weight: 600; color: var(--text-primary); margin: 1.4rem 0 .35rem .25rem; }
+.ck-ws-h4 .n { margin-left: auto; font-weight: 400; color: var(--text-dim); font-size: .88rem; }
+
+/* Form bits */
+.ck-ws-form { display: flex; flex-direction: column; gap: .2rem; max-width: 560px; }
+.ck-ws-form .ck-lbl { padding-top: .7rem; }
+.ck-ws-form .ck-field { height: 40px; }
+.ck-ws-form .ck-w-text textarea { min-height: 84px; }
+.ck-ws-hint { color: var(--text-dim); font-size: .88rem; padding: .35rem .5rem 0; line-height: 1.45; }
+.ck-ws-back { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.ck-ws-back .pv { position: relative; width: 224px; height: 126px; border-radius: 12px; overflow: hidden; background: var(--bg-input); flex: none;
+                  display: flex; align-items: flex-end; padding: .6rem .75rem; }
+.ck-ws-back .pv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ck-ws-back .pv::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--bg-deep) 82%, transparent); }
+.ck-ws-back .pv.none::after { display: none; }
+.ck-ws-back .pv span { position: relative; z-index: 1; font-family: var(--font-display); color: var(--text-primary); font-size: 1rem; }
+.ck-ws-back .pv.none span { color: var(--text-dim); font-family: var(--font-body); font-size: .9rem; }
+.ck-ws-back .acts { display: flex; flex-direction: column; align-items: flex-start; gap: .25rem; }
+
+/* Rows (members, campaigns, links, categories, months) */
+.ck-ws-rows { display: flex; flex-direction: column; gap: 2px; }
+.ck-ws-row { display: flex; align-items: center; gap: .75rem; min-height: 56px; padding: .45rem .5rem .45rem .75rem; border-radius: 12px;
+             transition: background-color var(--d1) var(--ease-out), opacity var(--d2) var(--ease-out); }
+.ck-ws-row:hover { background: var(--plate); }
+.ck-ws-row .av { width: 36px; height: 36px; border-radius: 50%; flex: none; background: var(--bg-raised); color: var(--text-accent);
+                 display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-size: 1rem; }
+.ck-ws-row .av.sq { border-radius: 10px; color: var(--text-secondary); }
+.ck-ws-row .tx { flex: 1; min-width: 0; }
+.ck-ws-row .nm { display: block; font-size: 1.02rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-ws-row .sb { display: block; font-size: .9rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-ws-row .sb a { color: var(--text-accent); cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; }
+.ck-ws-row .n { color: var(--text-dim); font-size: .9rem; white-space: nowrap; }
+.ck-ws-row.off { opacity: .55; }
+.ck-ws-row.off:hover, .ck-ws-row.off:focus-within { opacity: 1; }
+button.ck-ws-row { width: 100%; text-align: left; }
+button.ck-ws-row:active { transform: scale(.99); }
+.ck-ws-sub { display: flex; align-items: center; gap: .5rem; min-height: 40px; padding: 0 .5rem 0 3.6rem; border-radius: 10px; color: var(--text-secondary); font-size: .95rem; }
+.ck-ws-sub:hover { background: var(--plate); }
+.ck-ws-sub .tx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-ws-sub .tx b { color: var(--text-primary); font-weight: 400; }
+
+/* Tier button on a member row */
+.ck-ws-tier { height: 32px; padding: 0 .55rem 0 .8rem; border-radius: var(--pill); display: inline-flex; align-items: center; gap: .25rem;
+              color: var(--text-secondary); font-size: .92rem; white-space: nowrap; transition: background-color var(--d1) var(--ease-out), color var(--d1) var(--ease-out); }
+.ck-ws-tier:hover, .ck-ws-tier[aria-expanded="true"] { background: var(--bg-raised); color: var(--text-primary); }
+.ck-ws-tier:active { transform: scale(.97); }
+.ck-ws-tier.co { color: var(--text-accent); }
+.ck-menu .two { flex-direction: column; align-items: flex-start; gap: 0; padding: .45rem .7rem; min-height: 48px; }
+.ck-menu .two .h { display: flex; align-items: center; gap: .5rem; color: var(--text-primary); }
+.ck-menu .two .d { font-size: .82rem; color: var(--text-secondary); padding-left: calc(15px + .5rem); white-space: normal; max-width: 250px; line-height: 1.35; }
+
+/* Inline name field that looks like text until you point at it */
+.ck-ws-inline { flex: 1; min-width: 0; height: 36px; border-radius: 10px; background: transparent; border: 0; box-shadow: none; padding: 0 .55rem;
+                font-family: var(--font-body); font-size: 1.02rem; color: var(--text-primary); transition: background-color var(--d1) var(--ease-out); }
+.ck-ws-inline:hover { background: var(--bg-input); }
+.ck-ws-inline:focus { background: var(--bg-input); box-shadow: 0 0 0 1px var(--border-bright); outline: none; }
+.ck-ws-inline::placeholder { color: var(--text-primary); opacity: 1; }
+.ck-ws-inline.num { flex: none; width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
+.ck-ws-was { color: var(--text-dim); font-size: .85rem; white-space: nowrap; }
+
+/* Share link */
+.ck-ws-make { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin: 0 0 1rem .25rem; }
+.ck-ws-make .ck-field { height: 36px; width: auto; padding-right: .5rem; }
+.ck-ws-make .ck-field select { width: auto; }
+.ck-ws-url { font-family: var(--font-mono); font-size: .88rem; color: var(--text-primary); }
+
+/* Calendar */
+.ck-ws-toggle { display: flex; align-items: center; gap: 1rem; padding: .6rem .75rem; border-radius: 12px; }
+.ck-ws-toggle .tx { flex: 1; min-width: 0; }
+.ck-ws-toggle .nm { display: block; font-size: 1.02rem; color: var(--text-primary); }
+.ck-ws-toggle .sb { display: block; font-size: .9rem; color: var(--text-secondary); }
+.ck-ws-example { padding: .25rem .75rem .5rem; }
+.ck-ws-example .d { font-family: var(--font-display); font-size: 1.35rem; color: var(--text-primary); }
+.ck-ws-example .w { color: var(--text-secondary); font-size: .92rem; }
+.ck-ws-month { min-height: 44px; padding: 0 .35rem 0 .5rem; gap: .35rem; }
+.ck-ws-month .i { width: 1.6rem; text-align: right; color: var(--text-dim); font-size: .85rem; font-variant-numeric: tabular-nums; flex: none; }
+.ck-ws-month .wk { width: 5.5rem; color: var(--text-dim); font-size: .85rem; white-space: nowrap; flex: none; }
+.ck-ws-chips { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0 .25rem; }
+.ck-ws-chip { display: inline-flex; align-items: center; height: 32px; border-radius: var(--pill); background: var(--plate); padding: 0 .2rem 0 .1rem; }
+.ck-ws-chip input { height: 30px; border: 0; background: none; box-shadow: none; padding: 0 .55rem; font-family: var(--font-body); font-size: .95rem; color: var(--text-primary); border-radius: var(--pill); }
+.ck-ws-chip input:focus { outline: none; box-shadow: 0 0 0 1px var(--border-bright); }
+.ck-ws-chip button { width: 24px; height: 24px; border-radius: 50%; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; opacity: 0; transition: opacity var(--d1) var(--ease-out); }
+.ck-ws-chip:hover button, .ck-ws-chip:focus-within button { opacity: 1; }
+.ck-ws-chip button:hover { color: var(--text-primary); background: var(--bg-raised); }
+.ck-ws-line { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .35rem .75rem; color: var(--text-secondary); }
+.ck-ws-line .ck-field { height: 36px; width: 96px; }
+.ck-ws-line .ck-field.wide { width: auto; }
+.ck-ws-warn { display: flex; gap: .6rem; align-items: flex-start; padding: .6rem .75rem; border-radius: 12px; color: var(--text-primary); font-size: .95rem; line-height: 1.45;
+              background: color-mix(in srgb, var(--accent) 10%, transparent); margin: .5rem 0; }
+.ck-ws-warn svg { color: var(--text-accent); flex: none; margin-top: 2px; }
+.ck-ws-warn .ck-ghost { height: 30px; margin-left: auto; flex: none; color: var(--text-accent); }
+
+/* Suggestions */
+.ck-ws-sug > button { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 56px; padding: .45rem .75rem; border-radius: 12px; text-align: left; }
+.ck-ws-sug > button:hover { background: var(--plate); }
+.ck-ws-sug[data-open="true"] > button .ck-chev { transform: none; }
+.ck-ws-sug > button .ck-chev { transform: rotate(-90deg); transition: transform var(--d2) var(--ease-out); color: var(--text-dim); }
+.ck-ws-sug .bd { padding: .25rem .25rem .5rem 2.6rem; }
+.ck-ws-quote { color: var(--text-primary); font-style: italic; margin: 0 0 .75rem .25rem; }
+.ck-ws-diff { margin-bottom: 1rem; }
+.ck-ws-diff .k { font-weight: 600; color: var(--text-primary); margin: 0 0 .3rem .25rem; }
+.ck-ws-diff .now { color: var(--text-secondary); font-size: .95rem; line-height: 1.55; padding: .1rem .75rem .6rem; white-space: pre-wrap; }
+.ck-ws-diff .now .lbl, .ck-ws-diff .sg { color: var(--text-dim); font-size: .85rem; display: block; margin-bottom: .15rem; }
+.ck-ws-diff .sg { padding-left: .25rem; }
+.ck-ws-diff .ck-w-text textarea { min-height: 96px; }
+.ck-ws-same { color: var(--text-dim); font-size: .92rem; margin: 0 0 .75rem .25rem; }
+
+/* ── Phone: the section list is its own page ── */
+@media (max-width: 600px) {
+  .ck-dlg.ws { width: 100%; height: 100%; }
+  .ck-ws { grid-template-columns: minmax(0, 1fr); }
+  .ck-ws-nav { padding: .25rem .5rem 1rem; }
+  .ck-ws-nav .ck-w-item { min-height: 50px; font-size: 1.05rem; }
+  .ck-ws-nav .ck-w-item .sm { display: block; color: var(--text-secondary); font-size: .88rem; }
+  .ck-ws-body { padding: .25rem .75rem 1.25rem .5rem; }
+  .ck-ws-foot { padding: .6rem 1rem calc(1rem + env(safe-area-inset-bottom)); }
+  .ck-ws-sub { padding-left: 3.25rem; }
+  .ck-ws-sug .bd { padding-left: .25rem; }
+  .ck-ws-month .wk { display: none; }
+  .ck-ws-row .n.hide-ph { display: none; }
+}
+.ck-ws-nav .ck-w-item .txt { flex: 1; min-width: 0; }
+.ck-ws-nav .ck-w-item .sm { display: none; }
+.ck-dlg-h .ck-w-back { margin-left: -.6rem; font-size: 1rem; }
+</style>
+</head>
+<body>
+<iframe class="behind" src="../world/v2.html?s=home" title="World page" tabindex="-1" aria-hidden="true"></iframe>
+<div id="app"></div>
+<input type="file" id="bd-file" accept="image/*" hidden>
+
+<script type="module">
+import { applyTheme } from '../../frontend/src/theme.js';
+import { ICON_SVG } from '../world/icons.js';
+import { WORLD, SYSTEMS, TIERS, MEMBERS, CAMPAIGNS, CATEGORIES, CALENDAR, SHARES, SUGGESTIONS, LINKS, SECTIONS } from './data.js';
+
+// ── Icons: the app's real glyphs (icons.js is rendered from Icons.jsx) ──
+const real = (comp, s = 18) => (ICON_SVG[comp] || ICON_SVG.FileIcon).replaceAll('__S__', s);
+const CAT = { location: 'LocationIcon', plane: 'PlanesIcon', user: 'UserIcon', faction: 'FactionsIcon', deity: 'DeitiesIcon', calendar: 'CalendarIcon' };
+const LINK = `<svg width="__S__" height="__S__" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>`;
+const linkIcon = s => LINK.replaceAll('__S__', s);
+const NAV_ICON = { general: 'GearIcon', members: 'UsersIcon', campaigns: 'FlagIcon', share: 'ShareIcon', categories: 'FileIcon',
+                   calendar: 'CalendarIcon', suggestions: 'PencilIcon', links: 'WarnIcon' };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const day = iso => new Date(iso + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+
+// ── State (copies, so the mock can change things and put them back) ──
+const clone = v => JSON.parse(JSON.stringify(v));
+const qs = new URLSearchParams(location.search);
+const phone = () => innerWidth <= 600;
+let world = clone(WORLD), members = clone(MEMBERS), shares = clone(SHARES), cats = clone(CATEGORIES), cal = clone(CALENDAR);
+let suggestions = clone(SUGGESTIONS), links = clone(LINKS);
+let draft = null;        // the open section's unsaved copy (general / categories / calendar)
+let section = 'general', phonePage = 'index', openSug = suggestions[0]?.id || null, newLink = null;
+
+const GROUPS = [['World', ['general', 'categories', 'calendar']], ['People', ['members', 'campaigns', 'share']], ['To review', ['suggestions', 'links']]];
+const LABEL = Object.fromEntries(SECTIONS);
+const count = id => ({ members: members.length, campaigns: CAMPAIGNS.length, share: shares.length, suggestions: suggestions.length, links: links.length }[id]);
+const summary = id => ({
+  general: SYSTEMS.find(s => s.id === world.systemId)?.name || 'No game system',
+  categories: plural(cats.filter(c => !c.hidden).length, 'shown'), calendar: cal.hidden ? 'Dates off' : cal.name,
+  members: plural(members.length, 'person', 'people'), campaigns: plural(CAMPAIGNS.length, 'campaign'),
+  share: shares.length ? plural(shares.length, 'link') + ' open' : 'None open',
+  suggestions: suggestions.length ? plural(suggestions.length, 'waiting', 'waiting') : 'Nothing waiting',
+  links: links.length ? plural(links.length, 'link') : 'All links work',
+}[id]);
+
+// Sections with a Save button keep a draft; the footer compares it to the saved copy.
+const saved = () => section === 'general' ? { name: world.name, description: world.description, systemId: world.systemId, backdrop: world.backdrop }
+  : section === 'categories' ? cats : section === 'calendar' ? cal : null;
+const dirty = () => draft && JSON.stringify(draft) !== JSON.stringify(saved());
+function openSection(id) {
+  section = id; draft = ['general', 'categories', 'calendar'].includes(id) ? clone(saved()) : null;
+  if (phone()) phonePage = 'section';
+  render();
+  document.querySelector('.ck-ws-body')?.scrollTo(0, 0);
+}
+
+// ── Sections ──
+function general() {
+  const d = draft, sys = SYSTEMS.find(s => s.id === d.systemId);
+  return `<h3>General</h3>
+  <div class="ck-ws-form">
+    <label class="ck-lbl" for="g-name">Name</label>
+    <div class="ck-field"><input id="g-name" data-d="name" value="${esc(d.name)}" autocomplete="off"></div>
+    <label class="ck-lbl" for="g-desc">Description</label>
+    <div class="ck-w-text"><textarea id="g-desc" data-d="description" rows="3" placeholder="One line on what this world is">${esc(d.description)}</textarea></div>
+    <div class="ck-ws-hint">Shows under the name on your worlds list.</div>
+    <label class="ck-lbl" for="g-sys">Game system</label>
+    <div class="ck-field"><select id="g-sys" data-d="systemId">
+      <option value="">None</option>
+      ${SYSTEMS.map(s => `<option value="${s.id}" ${s.id === d.systemId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+    </select></div>
+    <div class="ck-ws-hint">${sys ? `Adds a Rules section with ${sys.types} kinds of entry, like edges and creatures. Link to one with <code>[[sys:Name]]</code>. Changing this later keeps what you wrote.`
+      : 'Pick one to add a Rules section for creatures, powers and gear.'}</div>
+    <span class="ck-lbl" style="padding-top:.9rem">Backdrop</span>
+    <div class="ck-ws-back">
+      <div class="pv${d.backdrop ? '' : ' none'}">${d.backdrop ? `<img src="${d.backdrop}" alt="">` : ''}<span>${d.backdrop ? esc(d.name) : 'No image'}</span></div>
+      <div class="acts">
+        <button class="ck-ghost" id="bd-pick">${real('ImageIcon', 16)}${d.backdrop ? 'Change image' : 'Choose image'}</button>
+        ${d.backdrop ? `<button class="ck-ghost" id="bd-clear">Remove</button>` : ''}
+      </div>
+    </div>
+    <div class="ck-ws-hint">Shown faintly behind this world's pages and on its card. Any size works.</div>
+  </div>`;
+}
+
+function memberRows() {
+  return members.map(m => {
+    const t = TIERS.find(x => x.id === m.tier);
+    return `<div class="ck-ws-row" data-member="${esc(m.userId)}">
+      <span class="av">${esc(m.userId[0])}</span>
+      <span class="tx"><span class="nm">${esc(m.userId)}</span>
+        <span class="sb">${m.characters.length ? plural(m.characters.length, 'character') + ' here' : 'No characters here'}</span></span>
+      <button class="ck-ws-tier${m.tier === 'coGM' ? ' co' : ''}" data-tier="${esc(m.userId)}" aria-haspopup="menu" aria-expanded="false">${t.label}${real('ChevronDownIcon', 14)}</button>
+      <button class="ck-icon-btn" data-mmenu="${esc(m.userId)}" aria-label="More for ${esc(m.userId)}" aria-haspopup="menu" aria-expanded="false">${real('DotsIcon', 18)}</button>
+    </div>
+    ${m.characters.map(ch => `<div class="ck-ws-sub"><span class="tx"><b>${esc(ch.name)}</b> in ${esc(ch.campaignName)}</span>
+      <button class="ck-icon-btn" data-cmenu="${esc(m.userId)}|${ch.id}" aria-label="More for ${esc(ch.name)}" aria-haspopup="menu" aria-expanded="false">${real('DotsIcon', 16)}</button></div>`).join('')}`;
+  }).join('');
+}
+function membersSec() {
+  return `<h3>Members</h3>
+  <p class="ck-ws-intro">Players get in by joining one of this world's campaigns with its code. They start able to read.</p>
+  <div class="ck-ws-rows">${members.length ? memberRows() : '<div class="ck-quiet">No one yet. Share a campaign code to invite players.</div>'}</div>`;
+}
+
+function campaignsSec() {
+  return `<h3>Campaigns</h3>
+  <p class="ck-ws-intro">Campaigns set in this world. Players who join one can read here.</p>
+  <div class="ck-ws-rows">${CAMPAIGNS.map(c => `<div class="ck-ws-row">
+    <span class="av sq">${real('FlagIcon', 17)}</span>
+    <button class="tx" data-opencamp="${c.id}" style="text-align:left"><span class="nm">${esc(c.name)}</span>
+      <span class="sb">${plural(c.players, 'player')}, last played ${day(c.lastPlayed)}</span></button>
+    <button class="ck-code" data-copy="${c.joinCode}" title="Copy join code">${c.joinCode}${real('CopyIcon', 14)}</button>
+  </div>`).join('')}</div>
+  <div class="ck-ws-hint" style="padding-top:.75rem">To set another campaign here, pick this world when you make or edit it in Campaigns on your character list.</div>`;
+}
+
+function shareSec() {
+  const url = t => `${location.host || 'keep.example'}/world-share/${t}`;
+  return `<h3>Share links</h3>
+  <p class="ck-ws-intro">Anyone with a link can read this world without an account. They see what a player who can read sees. Links can't edit.</p>
+  <div class="ck-ws-make">
+    <div class="ck-field"><select id="sh-days" aria-label="Link lasts">${[1, 3, 7, 30, 90].map(d => `<option value="${d}" ${d === 7 ? 'selected' : ''}>Lasts ${plural(d, 'day')}</option>`).join('')}</select></div>
+    <button class="ck-primary" id="sh-make">${real('PlusIcon', 16)}New link</button>
+  </div>
+  <div class="ck-ws-rows">${shares.map(s => `<div class="ck-ws-row${newLink === s.token ? ' ck-fadein' : ''}">
+    <span class="av sq">${linkIcon(17)}</span>
+    <span class="tx"><span class="nm ck-ws-url">…/world-share/${s.token.slice(0, 6)}…</span>
+      <span class="sb">${newLink === s.token ? 'Copied. ' : ''}Ends ${day(s.expiresAt)}</span></span>
+    <button class="ck-icon-btn" data-copylink="${s.token}" aria-label="Copy link" title="Copy link">${real('CopyIcon', 17)}</button>
+    <button class="ck-icon-btn" data-smenu="${s.token}" aria-label="More for this link" aria-haspopup="menu" aria-expanded="false">${real('DotsIcon', 18)}</button>
+  </div>`).join('') || '<div class="ck-quiet">No links open. Only members can reach this world.</div>'}</div>`;
+}
+
+function categoriesSec() {
+  return `<h3>Categories</h3>
+  <p class="ck-ws-intro">Rename or hide lore categories in this world only. Hiding one keeps its entries.</p>
+  <div class="ck-ws-rows">${draft.map((c, i) => `<div class="ck-ws-row${c.hidden ? ' off' : ''}">
+    <span class="av sq">${real(CAT[c.icon] || 'FileIcon', 17)}</span>
+    <input class="ck-ws-inline" data-cat="${i}" value="${esc(c.label)}" placeholder="${esc(c.baseLabel)}" aria-label="Name for ${esc(c.baseLabel)}">
+    ${c.label && c.label !== c.baseLabel ? `<span class="ck-ws-was">was ${esc(c.baseLabel)}</span>` : ''}
+    <span class="n hide-ph">${c.count ? plural(c.count, 'entry', 'entries') : 'Empty'}</span>
+    <button class="ck-switch" role="switch" data-hide="${i}" aria-checked="${!c.hidden}" aria-label="Show ${esc(c.label || c.baseLabel)}" title="${c.hidden ? 'Hidden' : 'Shown'}"></button>
+  </div>`).join('')}</div>`;
+}
+
+function calendarSec() {
+  const d = draft, wk = d.weekdays.length;
+  const yearLen = d.months.reduce((a, m) => a + (Number(m.days) || 0), 0);
+  const ex = d.months[2] ? `15 ${d.months[2].name}, 492 ${d.eras[0]?.abbr || ''}` : '';
+  const weeks = m => m.intercalary || !wk ? '' : `${Math.floor(m.days / wk)} weeks${m.days % wk ? ` + ${m.days % wk}` : ''}`;
+  return `<h3>Calendar</h3>
+  <div class="ck-ws-toggle">
+    <span class="tx"><span class="nm">Use dates in this world</span>
+      <span class="sb">${cal.hidden ? 'Off. Dates already set still show, and the timeline is hidden.' : 'Events get dates, and the Calendar page shows them.'}</span></span>
+    <button class="ck-switch" role="switch" id="cal-on" aria-checked="${!cal.hidden}" aria-label="Use dates in this world"></button>
+  </div>
+  <div class="ck-ws-line">${d.source === 'own' ? 'This world has its own calendar.' : 'Using the built-in calendar. Change anything below to make it this world\'s own.'}
+    ${d.source !== 'pack' ? `<button class="ck-ghost" id="cal-pack" style="height:30px;padding:0 .6rem">Use the pack's calendar</button>` : ''}</div>
+  ${ex ? `<div class="ck-ws-example"><div class="w">A date looks like</div><div class="d">${esc(ex)}</div><div class="w">${esc(d.weekdays[4] || '')}</div></div>` : ''}
+  <div class="ck-ws-form" style="max-width:none">
+    <label class="ck-lbl" for="cal-name">Name</label>
+    <div class="ck-field" style="max-width:360px"><input id="cal-name" data-d="name" value="${esc(d.name)}"></div>
+  </div>
+  <div class="ck-ws-h4">Months<span class="n">${plural(d.months.length, 'month')}, ${yearLen} days a year</span></div>
+  <div class="ck-ws-rows">${d.months.map((m, i) => `<div class="ck-ws-row ck-ws-month">
+    <span class="i">${i + 1}</span>
+    <input class="ck-ws-inline" data-month="${i}" value="${esc(m.name)}" aria-label="Month ${i + 1} name">
+    ${m.intercalary ? `<span class="ck-badge" title="Festival days sit outside the week">Festival</span>` : ''}
+    <input class="ck-ws-inline num" type="number" min="1" data-mdays="${i}" value="${m.days}" aria-label="Days in ${esc(m.name)}">
+    <span class="wk">${weeks(m)}</span>
+    <button class="ck-icon-btn" data-monmenu="${i}" aria-label="More for ${esc(m.name)}" aria-haspopup="menu" aria-expanded="false">${real('DotsIcon', 17)}</button>
+  </div>`).join('')}</div>
+  <button class="ck-ghost" id="cal-addm" style="margin:.25rem 0 0 .25rem">${real('PlusIcon', 16)}Add month</button>
+  <div class="ck-ws-h4">Days of the week<span class="n">${wk ? plural(wk, 'day') + ' a week' : 'No weekdays'}</span></div>
+  <div class="ck-ws-chips">${d.weekdays.map((w, i) => `<span class="ck-ws-chip"><input data-wd="${i}" value="${esc(w)}" size="${Math.max(5, w.length)}" aria-label="Weekday ${i + 1}"><button data-wdx="${i}" aria-label="Remove ${esc(w)}" title="Remove">${real('XIcon', 13)}</button></span>`).join('')}
+    <button class="ck-ghost" id="cal-addw" style="height:32px">${real('PlusIcon', 15)}Add day</button></div>
+  <div class="ck-ws-h4">Eras</div>
+  <div class="ck-ws-rows">${d.eras.map((e, i) => `<div class="ck-ws-row ck-ws-month">
+    <input class="ck-ws-inline" data-era="${i}" value="${esc(e.label)}" aria-label="Era name">
+    <input class="ck-ws-inline num" style="width:72px;text-align:left" data-abbr="${i}" value="${esc(e.abbr)}" aria-label="Short name">
+    <button class="ck-icon-btn" data-erax="${i}" aria-label="Remove ${esc(e.label)}" title="Remove">${real('XIcon', 15)}</button></div>`).join('')}</div>
+  <div class="ck-ws-line">Day one is in year <div class="ck-field"><input type="number" id="cal-epoch" value="${d.epoch.year}" aria-label="First year"></div> ${esc(d.eras[0]?.label || '')}</div>
+  <button class="ck-ghost" id="cal-adde" style="margin:.25rem 0 0 .25rem">${real('PlusIcon', 16)}Add era</button>
+  <div class="ck-ws-h4">Year names</div>
+  <div class="ck-ws-line">None. Some calendars name years in a repeating cycle. <button class="ck-ghost" id="cal-cycle" style="height:30px;padding:0 .6rem">Add a cycle</button></div>`;
+}
+
+const FOG = /\|\|(.+?)\|\|/gs;
+const fogText = t => esc(t).replace(/\|\|(.+?)\|\|/gs, (_, s) => `<span class="ck-w-fog"><span class="k">GM only</span>${s}</span>`)
+  .replace(/\[\[(?:sys:)?([^\]|]+)\]\]/g, '<span class="ck-w-link">$1</span>');
+function suggestionsSec() {
+  if (!suggestions.length) return `<h3>Suggestions</h3><p class="ck-ws-intro">Nothing waiting. Players who can suggest edits send them here for you to approve.</p>`;
+  return `<h3>Suggestions</h3>
+  <p class="ck-ws-intro">Edits players sent for you to approve. You can change the text before approving.</p>
+  ${suggestions.map(s => {
+    const open = openSug === s.id, changed = s.fields.filter(f => f.now !== f.suggested), same = s.fields.filter(f => f.now === f.suggested);
+    return `<div class="ck-ws-sug" data-open="${open}">
+      <button data-sug="${s.id}" aria-expanded="${open}"><span class="ck-chev">${real('ChevronDownIcon', 16)}</span>
+        <span class="tx" style="flex:1;min-width:0"><span class="nm" style="display:block;font-size:1.02rem;color:var(--text-primary)">${esc(s.entryName)}</span>
+        <span class="sb" style="display:block;font-size:.9rem;color:var(--text-secondary)">From ${esc(s.proposedBy)}, ${day(s.proposedAt)}</span></span></button>
+      ${open ? `<div class="bd">
+        ${s.note ? `<p class="ck-ws-quote">“${esc(s.note)}”</p>` : ''}
+        ${changed.map(f => {
+          const lost = [...f.now.matchAll(FOG)].map(m => m[0]).filter(x => !f.suggested.includes(x));
+          return `<div class="ck-ws-diff">
+            <div class="k">${esc(f.label)}</div>
+            <div class="now"><span class="lbl">Now</span>${fogText(f.now)}</div>
+            <span class="sg">Suggested</span>
+            <div class="ck-w-text"><textarea data-sugf="${s.id}|${f.key}">${esc(f.suggested)}</textarea></div>
+            ${lost.length ? `<div class="ck-ws-warn">${real('WarnIcon', 16)}<span>This leaves out ${plural(lost.length, 'GM-only passage')}. ${esc(s.proposedBy)} can't see GM-only text, so it wasn't in their copy.</span>
+              <button class="ck-ghost" data-keepfog="${s.id}|${f.key}">Keep it</button></div>` : ''}
+          </div>`;
+        }).join('')}
+        ${same.length ? `<p class="ck-ws-same">${andList(same.map(f => f.label))} ${same.length === 1 ? 'is' : 'are'} the same.</p>` : ''}
+      </div>` : ''}
+    </div>`;
+  }).join('')}`;
+}
+
+function linksSec() {
+  const sys = links.filter(l => l.ns === 'sys').sort((a, b) => b.refs.length - a.refs.length);
+  const lore = links.filter(l => l.ns !== 'sys');
+  const row = l => `<div class="ck-ws-row"><span class="av sq">${linkIcon(17)}</span>
+    <span class="tx"><span class="nm">${esc(l.name)}</span><span class="sb">From ${andList(l.refs.map(r => `<a data-ref="${esc(r)}">${esc(r)}</a>`))}</span></span>
+    <span class="n">${plural(l.refs.length, 'link')}</span></div>`;
+  if (!links.length) return `<h3>Links to fix</h3><p class="ck-ws-intro">Every link leads somewhere.</p>`;
+  return `<h3>Links to fix</h3>
+  <p class="ck-ws-intro">Links that don't lead anywhere yet. Players see them as plain text until they do.</p>
+  ${sys.length ? `<div class="ck-ws-h4">Rules not written yet<span class="n">most used first</span></div>
+    <div class="ck-ws-hint" style="padding:0 .25rem .4rem">Add each one under Rules and every link to it starts working.</div>
+    <div class="ck-ws-rows">${sys.map(row).join('')}</div>` : ''}
+  ${lore.length ? `<div class="ck-ws-h4">No entry with this name</div>
+    <div class="ck-ws-hint" style="padding:0 .25rem .4rem">Usually a typo, or an entry that was renamed.</div>
+    <div class="ck-ws-rows">${lore.map(row).join('')}</div>` : ''}`;
+}
+
+const BODY = { general, members: membersSec, campaigns: campaignsSec, share: shareSec, categories: categoriesSec, calendar: calendarSec, suggestions: suggestionsSec, links: linksSec };
+
+function footer() {
+  if (draft) {
+    const d = dirty(), bad = section === 'general' && !draft.name.trim();
+    return `<div class="ck-ws-foot">${d ? '<span class="hint">Not saved yet</span>' : ''}
+      ${d ? '<button class="ck-ghost" id="cancel">Cancel</button>' : ''}
+      <button class="ck-primary" id="save" ${!d || bad ? 'disabled' : ''}>${section === 'calendar' ? 'Save calendar' : 'Save'}</button></div>`;
+  }
+  if (section === 'suggestions' && openSug && suggestions.some(s => s.id === openSug)) {
+    return `<div class="ck-ws-foot"><button class="ck-ghost" id="reject">Turn down</button><button class="ck-primary" id="approve">Approve</button></div>`;
+  }
+  return '';
+}
+
+function nav() {
+  return `<nav class="ck-ws-nav" aria-label="Settings sections">${GROUPS.map(([g, ids]) => `<div class="ck-w-sec">${g}</div>
+    ${ids.map(id => {
+      const n = count(id), todo = id === 'suggestions' && n;
+      return `<button class="ck-w-item" data-sec="${id}" ${!phone() && section === id ? 'aria-current="true"' : ''}>${real(NAV_ICON[id], 17)}
+        <span class="txt"><span class="lb" style="display:block">${LABEL[id]}</span><span class="sm">${esc(summary(id))}</span></span>
+        ${n ? `<span class="n${todo ? ' todo' : ''}">${n}</span>` : ''}${phone() ? `<span class="go">${real('ChevronRightIcon', 16)}</span>` : ''}</button>`;
+    }).join('')}`).join('')}</nav>`;
+}
+
+function render() {
+  const onSection = !phone() || phonePage === 'section';
+  const head = phone() && phonePage === 'section'
+    ? `<button class="ck-w-back" id="ph-back">${real('ChevronLeftIcon', 18)}Settings</button><h2 id="dlg-t" style="position:absolute;left:-9999px">${LABEL[section]}</h2><span style="flex:1"></span>`
+    : `<h2 id="dlg-t">World settings<span class="sub">${esc(world.name)}</span></h2>`;
+  document.getElementById('app').innerHTML = `<div class="ck-scrim" id="scrim"></div>
+  <div class="ck-dlg ws ck" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+    <div class="ck-dlg-h">${head}<button class="ck-icon-btn" id="close" aria-label="Close" title="Close">${real('XIcon', 18)}</button></div>
+    <div class="ck-ws">
+      ${!phone() || phonePage === 'index' ? nav() : ''}
+      ${onSection ? `<div class="ck-ws-pane"><div class="ck-ws-body ck-fadein" id="sec-body">${BODY[section]()}</div>${footer()}</div>` : ''}
+    </div>
+  </div>`;
+}
+const rerender = (keepFocus) => {
+  const a = document.activeElement, sel = keepFocus && a && a.dataset && Object.keys(a.dataset)[0];
+  const val = sel ? `[data-${sel.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${a.dataset[sel]}"]` : null;
+  const pos = a?.selectionStart, top = document.getElementById('sec-body')?.scrollTop;
+  render();
+  const b = document.getElementById('sec-body'); if (b) { b.classList.remove('ck-fadein'); b.scrollTop = top || 0; }
+  if (val) { const el = document.querySelector(val) || (a.id && document.getElementById(a.id)); el?.focus(); try { el?.setSelectionRange(pos, pos); } catch {} }
+};
+
+// ── Menu + note (same rules as the app's ActionMenu and bottom note) ──
+let openMenu = null;
+function closeMenu(focus) { if (!openMenu) return; openMenu.el.remove(); openMenu.btn.setAttribute('aria-expanded', 'false'); if (focus) openMenu.btn.focus(); openMenu = null; }
+function showMenu(btn, items, onPick) {
+  closeMenu();
+  const el = document.createElement('div'); el.className = 'ck-menu'; el.setAttribute('role', 'menu');
+  el.innerHTML = items.map(it => it === '-' ? '<hr>' : it.d
+    ? `<button role="menuitemradio" class="two" aria-checked="${!!it.on}" data-k="${it.k}"><span class="h"><span class="tick" style="width:15px;display:inline-flex;color:var(--accent)">${it.on ? real('CheckIcon', 15) : ''}</span>${esc(it.label)}</span><span class="d">${esc(it.d)}</span></button>`
+    : `<button role="menuitem" class="${it.danger ? 'danger' : ''}" data-k="${it.k}">${real(it.i || 'FileIcon', 15)}${esc(it.label)}</button>`).join('');
+  document.body.appendChild(el);
+  const r = btn.getBoundingClientRect(), m = el.getBoundingClientRect(), below = r.bottom + 6 + m.height < innerHeight;
+  el.style.top = (below ? r.bottom + 6 : r.top - 6 - m.height) + 'px';
+  el.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
+  btn.setAttribute('aria-expanded', 'true');
+  openMenu = { el, btn, at: Date.now() }; (el.querySelector('[aria-checked="true"]') || el.querySelector('button'))?.focus({ preventScroll: true });
+  el.addEventListener('click', e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k) { closeMenu(true); onPick(k); } });
+}
+document.addEventListener('pointerdown', e => { if (openMenu && !openMenu.el.contains(e.target) && !openMenu.btn.contains(e.target)) closeMenu(); });
+let noteTimer, pending = null;
+function note(text, undo) {
+  document.querySelector('.ck-note')?.remove(); clearTimeout(noteTimer);
+  const n = document.createElement('div'); n.className = 'ck-note'; n.setAttribute('role', 'status');
+  n.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  document.body.appendChild(n);
+  if (undo) n.querySelector('button').onclick = () => { n.remove(); pending = null; undo(); };
+  noteTimer = setTimeout(() => { n.remove(); pending = null; }, undo ? 5000 : Math.max(2200, text.length / 17 * 1000));
+}
+// Remove now, put back on Undo. The app sends the delete only after the note goes.
+function withUndo(text, apply, revert) { apply(); rerender(); pending = true; note(text, () => { revert(); rerender(); }); }
+
+// Small confirm window, only for the one step that can't be taken back.
+function confirmBox(title, body, yes, onYes) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<div class="ck-scrim" style="z-index:1100"></div><div class="ck-dlg sm ck" role="alertdialog" aria-modal="true" style="z-index:1101" aria-labelledby="cf-t">
+    <div class="ck-dlg-h"><h2 id="cf-t">${esc(title)}</h2><button class="ck-icon-btn" data-x aria-label="Close">${real('XIcon', 18)}</button></div>
+    <div class="ck-dlg-b"><p class="ck-ws-intro" style="padding:0 .5rem;margin:0">${esc(body)}</p></div>
+    <div class="ck-dlg-f"><button class="ck-ghost" data-x>Cancel</button><button class="ck-primary" data-yes>${esc(yes)}</button></div></div>`;
+  document.body.appendChild(wrap);
+  const done = () => { wrap.remove(); document.removeEventListener('keydown', k, true); };
+  const k = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } };
+  document.addEventListener('keydown', k, true);
+  wrap.querySelectorAll('[data-x]').forEach(b => b.onclick = done); wrap.querySelector('.ck-scrim').onclick = done;
+  wrap.querySelector('[data-yes]').onclick = () => { done(); onYes(); };
+  wrap.querySelector('[data-yes]').focus();
+}
+
+// ── Events ──
+const closeWindow = () => {
+  if (dirty()) return note('You have changes here. Use Cancel to drop them.');
+  document.getElementById('app').innerHTML = '';
+  note('Settings closed. Reload to open them again.');
+};
+document.addEventListener('click', e => {
+  const t = e.target, q = s => t.closest(s);
+  if (q('#close') || q('#scrim')) return closeWindow();
+  if (q('#ph-back')) { if (dirty()) return note('You have changes here. Use Cancel to drop them.'); phonePage = 'index'; return render(); }
+  const sec = q('[data-sec]'); if (sec) {
+    if (dirty() && sec.dataset.sec !== section) return note('Save or cancel your changes first.');
+    return openSection(sec.dataset.sec);
+  }
+  if (q('#save')) {
+    if (section === 'general') Object.assign(world, draft);
+    if (section === 'categories') cats = clone(draft);
+    if (section === 'calendar') cal = { ...clone(draft), source: 'own', hidden: cal.hidden };
+    draft = clone(saved()); rerender(); return note(section === 'calendar' ? 'Calendar saved.' : 'Saved.');
+  }
+  if (q('#cancel')) { draft = clone(saved()); return rerender(); }
+  // General
+  if (q('#bd-pick')) return document.getElementById('bd-file').click();
+  if (q('#bd-clear')) { draft.backdrop = null; return rerender(); }
+  // Members
+  const tb = q('[data-tier]'); if (tb) {
+    if (openMenu?.btn === tb) return closeMenu();
+    const m = members.find(x => x.userId === tb.dataset.tier);
+    return showMenu(tb, TIERS.map(tr => ({ k: tr.id, label: tr.label, d: tr.hint, on: tr.id === m.tier })), k => {
+      if (k === m.tier) return;
+      if (k === 'coGM') return confirmBox(`Make ${m.userId} a co-GM?`,
+        'They will see every hidden entry and all GM-only text right away, and can edit and approve suggestions. They can\'t manage members or delete the world.',
+        'Make co-GM', () => { m.tier = k; rerender(); note(`${m.userId} is now a co-GM.`); });
+      const was = m.tier; m.tier = k; rerender();
+      note(`${m.userId}: ${TIERS.find(x => x.id === k).label.toLowerCase()}.`, () => { m.tier = was; rerender(); });
+    });
+  }
+  const mm = q('[data-mmenu]'); if (mm) {
+    if (openMenu?.btn === mm) return closeMenu();
+    return showMenu(mm, [{ k: 'rm', label: 'Remove from world', i: 'TrashIcon', danger: true }], () => {
+      const i = members.findIndex(x => x.userId === mm.dataset.mmenu), m = members[i];
+      withUndo(`${m.userId} removed.${m.characters.length ? ' Their characters left this world\'s campaigns.' : ''}`, () => members.splice(i, 1), () => members.splice(i, 0, m));
+    });
+  }
+  const cm = q('[data-cmenu]'); if (cm) {
+    if (openMenu?.btn === cm) return closeMenu();
+    const [uid, cid] = cm.dataset.cmenu.split('|'), m = members.find(x => x.userId === uid), i = m.characters.findIndex(c => c.id === cid), ch = m.characters[i];
+    return showMenu(cm, [{ k: 'kick', label: `Remove from ${ch.campaignName}`, i: 'TrashIcon', danger: true }], () =>
+      withUndo(`${ch.name} left ${ch.campaignName}. ${uid} can still read this world.`, () => m.characters.splice(i, 1), () => m.characters.splice(i, 0, ch)));
+  }
+  // Campaigns
+  const cp = q('[data-copy]'); if (cp) { navigator.clipboard?.writeText(cp.dataset.copy).catch(() => {}); return note(`Copied ${cp.dataset.copy}.`); }
+  if (q('[data-opencamp]')) return note('Closes settings and opens the campaign.');
+  // Share links
+  if (q('#sh-make')) {
+    const days = Number(document.getElementById('sh-days').value), token = Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+    const end = new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
+    shares.unshift({ token, expiresAt: end }); newLink = token; rerender(); return note('New link copied. It works for ' + plural(days, 'day') + '.');
+  }
+  const cl = q('[data-copylink]'); if (cl) { navigator.clipboard?.writeText(location.origin + '/world-share/' + cl.dataset.copylink).catch(() => {}); return note('Link copied.'); }
+  const sm = q('[data-smenu]'); if (sm) {
+    if (openMenu?.btn === sm) return closeMenu();
+    return showMenu(sm, [{ k: 'rv', label: 'Turn off link', i: 'TrashIcon', danger: true }], () => {
+      const i = shares.findIndex(s => s.token === sm.dataset.smenu), s = shares[i];
+      withUndo('Link turned off. Anyone using it is shut out.', () => shares.splice(i, 1), () => shares.splice(i, 0, s));
+    });
+  }
+  // Categories
+  const hd = q('[data-hide]'); if (hd) { const c = draft[hd.dataset.hide]; c.hidden = !c.hidden; return rerender(); }
+  // Calendar
+  if (q('#cal-on')) { cal.hidden = !cal.hidden; rerender(); return note(cal.hidden ? 'Dates are off in this world.' : 'Dates are on.'); }
+  if (q('#cal-pack')) return note('Switches to the pack\'s calendar. Dates already set stay as they are.');
+  if (q('#cal-addm')) { draft.months.push({ name: 'New month', days: draft.weekdays.length * 3 || 30 }); rerender(); return document.querySelector(`[data-month="${draft.months.length - 1}"]`)?.select(); }
+  if (q('#cal-addw')) { draft.weekdays.push(`Day ${draft.weekdays.length + 1}`); rerender(); return document.querySelector(`[data-wd="${draft.weekdays.length - 1}"]`)?.select(); }
+  if (q('#cal-adde')) { const n = draft.eras.length + 1; draft.eras.push({ id: 'era-' + n, label: 'Era ' + n, abbr: 'E' + n }); return rerender(); }
+  if (q('#cal-cycle')) return note('Adds a list of year names that repeat.');
+  const wx = q('[data-wdx]'); if (wx) { draft.weekdays.splice(+wx.dataset.wdx, 1); return rerender(); }
+  const ex = q('[data-erax]'); if (ex) { draft.eras.splice(+ex.dataset.erax, 1); return rerender(); }
+  const mo = q('[data-monmenu]'); if (mo) {
+    if (openMenu?.btn === mo) return closeMenu();
+    const i = +mo.dataset.monmenu, m = draft.months[i];
+    return showMenu(mo, [
+      { k: 'fest', label: m.intercalary ? 'Make it a normal month' : 'Make it a festival', i: 'StarIcon' },
+      ...(i > 0 ? [{ k: 'up', label: 'Move up', i: 'ArrowUpIcon' }] : []),
+      ...(i < draft.months.length - 1 ? [{ k: 'down', label: 'Move down', i: 'ArrowDownIcon' }] : []),
+      '-', { k: 'rm', label: 'Remove month', i: 'TrashIcon', danger: true }], k => {
+      if (k === 'fest') m.intercalary ? delete m.intercalary : (m.intercalary = true);
+      if (k === 'up') draft.months.splice(i - 1, 0, draft.months.splice(i, 1)[0]);
+      if (k === 'down') draft.months.splice(i + 1, 0, draft.months.splice(i, 1)[0]);
+      if (k === 'rm') draft.months.splice(i, 1);
+      rerender();
+    });
+  }
+  // Suggestions
+  const sg = q('[data-sug]'); if (sg) { openSug = openSug === sg.dataset.sug ? null : sg.dataset.sug; return rerender(); }
+  const kf = q('[data-keepfog]'); if (kf) {
+    const [sid, key] = kf.dataset.keepfog.split('|'), f = suggestions.find(s => s.id === sid).fields.find(x => x.key === key);
+    const lost = [...f.now.matchAll(FOG)].map(m => m[0]).filter(x => !f.suggested.includes(x));
+    f.suggested = f.suggested.replace(/\s*$/, '') + '\n\n' + lost.join('\n\n'); return rerender();
+  }
+  if (q('#approve') || q('#reject')) {
+    const ok = !!q('#approve'), i = suggestions.findIndex(s => s.id === openSug), s = suggestions[i];
+    const next = () => { openSug = suggestions[0]?.id || null; };
+    if (ok) { suggestions.splice(i, 1); next(); rerender(); return note(`${s.entryName} updated. The old text is in its version history.`); }
+    return withUndo(`Turned down ${s.proposedBy}'s edit to ${s.entryName}.`, () => { suggestions.splice(i, 1); next(); }, () => { suggestions.splice(i, 0, s); openSug = s.id; });
+  }
+  // Links
+  const rf = q('[data-ref]'); if (rf) return note(`Closes settings and opens ${rf.dataset.ref}.`);
+});
+document.addEventListener('input', e => {
+  const t = e.target, ds = t.dataset;
+  if (ds.d && draft) { draft[ds.d] = t.value; }
+  else if (ds.cat) draft[ds.cat].label = t.value;
+  else if (ds.month) draft.months[ds.month].name = t.value;
+  else if (ds.mdays) draft.months[ds.mdays].days = parseInt(t.value, 10) || '';
+  else if (ds.wd) draft.weekdays[ds.wd] = t.value;
+  else if (ds.era) draft.eras[ds.era].label = t.value;
+  else if (ds.abbr) draft.eras[ds.abbr].abbr = t.value;
+  else if (t.id === 'cal-epoch') draft.epoch.year = parseInt(t.value, 10) || 1;
+  else if (ds.sugf) { const [sid, key] = ds.sugf.split('|'); suggestions.find(s => s.id === sid).fields.find(f => f.key === key).suggested = t.value; return; }
+  else return;
+  // Refresh only what depends on the typing: the footer and small derived bits.
+  const foot = document.querySelector('.ck-ws-foot'), pane = document.querySelector('.ck-ws-pane');
+  const html = footer(); if (foot) foot.outerHTML = html || ''; else if (html && pane) pane.insertAdjacentHTML('beforeend', html);
+  if (t.matches('[data-cat],[data-mdays],#g-sys')) rerender(true);
+});
+document.addEventListener('change', e => { if (e.target.id === 'g-sys') { draft.systemId = e.target.value || null; rerender(true); } });
+document.getElementById('bd-file').addEventListener('change', e => {
+  const f = e.target.files?.[0]; if (!f) return; draft.backdrop = URL.createObjectURL(f); e.target.value = ''; rerender();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if (e.defaultPrevented) return;
+    if (openMenu) { e.preventDefault(); return closeMenu(true); }
+    if (phone() && phonePage === 'section' && !dirty()) { phonePage = 'index'; return render(); }
+    return closeWindow();
+  }
+  if (e.key === 'Enter' && e.target.matches('#g-name, .ck-ws-inline') && dirty()) document.getElementById('save')?.click();
+  if (openMenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault(); const b = [...openMenu.el.querySelectorAll('button')];
+    const i = b.indexOf(document.activeElement); b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus();
+  }
+});
+document.addEventListener('scroll', () => { if (openMenu && Date.now() - openMenu.at > 250) closeMenu(); }, { capture: true, passive: true });
+let wasPhone = phone();
+addEventListener('resize', () => { if (phone() !== wasPhone) { wasPhone = phone(); phonePage = 'index'; render(); } });
+addEventListener('message', e => {
+  if (e.data?.theme) { applyTheme(e.data.theme); document.querySelector('.behind')?.contentWindow.postMessage({ theme: e.data.theme }, '*'); }
+  if (e.data?.state) { if (!document.querySelector('.ck-dlg')) render(); draft = null; openSection(e.data.state); }
+});
+applyTheme(qs.get('theme') || 'tavern');
+section = qs.get('s') || 'general';
+draft = ['general', 'categories', 'calendar'].includes(section) ? clone(saved()) : null;
+if (phone() && qs.get('s')) phonePage = 'section';
+render();
+</script>
+</body>
+</html>

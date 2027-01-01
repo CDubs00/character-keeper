@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World page v1 (today)</title>
+<!-- Screenshots of the real app (test copy, Tavern theme). The world page is
+     too big to copy by hand, so v1 shows the app as it is today. -->
+<style>body { margin: 0; background: #000; } img { display: block; width: 100%; }</style>
+</head>
+<body>
+<img id="shot" alt="The world page today">
+<script>
+let state = new URLSearchParams(location.search).get('s') || 'home';
+const show = () => { document.getElementById('shot').src = `v1/${innerWidth <= 600 ? 'phone' : 'desk'}-${state}.png`; };
+addEventListener('message', e => { if (e.data?.state) { state = e.data.state; show(); } });
+addEventListener('resize', show);
+show();
+</script>
+</body>
+</html>

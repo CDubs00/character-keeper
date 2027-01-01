@@ -1,10 +1,14 @@
-import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { api, newId, slugify } from '../../api';
 import ActionMenu from './ActionMenu';
+import Dialog from './Dialog';
 import ShareModal from './ShareModal';
 import { THEMES, applyTheme } from '../../theme';
 import { GearIcon, SwordsIcon, PaletteIcon, SignOutIcon, ShareIcon,
-         SkullIcon, BoxIcon, PauseIcon, SunsetIcon, PlayIcon, SearchIcon, DiceIcon, GlobeIcon } from './Icons';
+         SkullIcon, BoxIcon, PauseIcon, SunsetIcon, PlayIcon, SearchIcon, DiceIcon, GlobeIcon,
+         PencilIcon, PlusIcon, UserIcon, TrashIcon, DownloadIcon, CopyIcon, CheckIcon, XIcon,
+         ChevronRightIcon, ChevronDownIcon, FileIcon, LogIcon, UsersIcon, InfoIcon, KeyIcon,
+         RefreshIcon, WarnIcon } from './Icons';
 import VersionTag from './VersionTag';
 import ExportStage from '../ExportStage';   // adjust if your tree differs — same folder as SheetRenderer.jsx
 import { Toast } from './UI';           // wherever UI.jsx actually lives for this file
@@ -525,65 +529,6 @@ ${sheetBody}
 //   downloadBlob(blob, `${slugify(c.name || 'character')}-sessions.md`);
 // };
 
-// ─── Shared modal shell ───────────────────────────────────────────────────────
-function Modal({ title, subtitle, onClose, children, footer, hideCancel }) {
-  return (
-    <div style={{
-      position: 'fixed', inset: 0,
-      background: 'rgba(0,0,0,0.75)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      zIndex: 1000,
-      padding: '1rem',                      // keep the dialog off the screen edges
-    }}>
-      <div style={{
-        background: 'var(--bg-surface)',
-        border: '1px solid var(--border)',
-        borderRadius: '4px',
-        width: '100%',
-        maxWidth: '500px',
-        maxHeight: 'calc(100vh - 2rem)',     // never taller than the viewport
-        display: 'flex',
-        flexDirection: 'column',             // header / body / footer stack vertically
-        boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-      }}>
-        {/* Header — fixed, never scrolls away */}
-        <div style={{ padding: '2rem 2rem 1rem', flex: '0 0 auto' }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.15em', textTransform: 'uppercase', marginBottom: '0.35rem' }}>
-            {subtitle}
-          </div>
-          <h2 style={{ fontSize: '1.3rem', color: 'var(--text-accent)', margin: 0 }}>
-            {title}
-          </h2>
-        </div>
-
-        {/* Body — the ONLY part that scrolls when content overflows */}
-        <div style={{ padding: '0 2rem', flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
-          {children}
-        </div>
-
-        {/* Footer — fixed, so Close/Cancel stay reachable no matter how long the body is */}
-        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', padding: '1rem 2rem 2rem', flex: '0 0 auto' }}>
-          {footer}
-          {!hideCancel && <button className="btn-ghost" onClick={onClose}>Cancel</button>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── Shared text input style ──────────────────────────────────────────────────
-const inputStyle = {
-  width: '100%',
-  background: 'var(--bg-input)',
-  border: '1px solid var(--border)',
-  borderRadius: '2px',
-  padding: '0.4rem 0.6rem',
-  color: 'var(--text-primary)',
-  fontFamily: 'var(--font-body)',
-  fontSize: '0.95rem',
-  outline: 'none',
-};
-
 // ─── Character status ─────────────────────────────────────────────────────────
 const STATUS = {
   active:   { label: 'Active',   Icon: null },
@@ -596,14 +541,9 @@ const STATUS = {
 const isActive = (s) => !s || s === 'active';
 const statusMeta = (s) => STATUS[s] || STATUS.active;
 
-// Icon + label helper for menu items
-const iconLabel = (Icon, text) => (
-  <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-    <Icon size={18} /> {text}
-  </span>
-);
-
-// ─── New Character Modal ──────────────────────────────────────────────────────
+// ─── New Character ────────────────────────────────────────────────────────────
+// Name first, then the system as pick-one rows. If only one sheet is offered
+// it's picked for you. Enter in the name box creates when both are set.
 function NewCharacterModal({ onConfirm, onCancel }) {
   const [sheets,   setSheets]   = useState([]);
   const [loading,  setLoading]  = useState(true);
@@ -611,238 +551,91 @@ function NewCharacterModal({ onConfirm, onCancel }) {
   const [name,     setName]     = useState('');
 
   useEffect(() => {
-    fetch('/api/sheets', { credentials: 'include' })
-      .then(r => r.json())
-      .then(data => {
-        // Server already filters to enabled + present-on-disk; we just sort.
-        // Alphabetical by name (locale-aware) — matches the user list ordering
-        // in the admin panel for consistency.
-        const sorted = (Array.isArray(data) ? data : [])
-          .filter(s => s.enabled !== false)
-          .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-        setSheets(sorted);
-        if (sorted.length === 1) setSelected(sorted[0].sheetId);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
+    api.getSheets().then(data => {
+      // Server already filters to enabled + present-on-disk; we just sort.
+      const sorted = (Array.isArray(data) ? data : [])
+        .filter(s => s.enabled !== false)
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      setSheets(sorted);
+      if (sorted.length === 1) setSelected(sorted[0].sheetId);
+      setLoading(false);
+    });
   }, []);
 
-  const sheet   = sheets.find(s => s.sheetId === selected);
-  const canCreate = selected && name.trim().length > 0;
-
-  const handleConfirm = () => {
-    if (canCreate) onConfirm(sheet, name.trim());
-  };
+  const sheet = sheets.find(s => s.sheetId === selected);
+  const canCreate = !!sheet && name.trim().length > 0;
+  const create = () => { if (canCreate) onConfirm(sheet, name.trim()); };
 
   return (
-    <Modal title="New Character" subtitle="Keep" onClose={onCancel} footer={
-      <button
-        className="btn-primary"
-        onClick={handleConfirm}
-        disabled={!canCreate}
-        style={{ opacity: canCreate ? 1 : 0.4 }}
-      >
-        Create Character
-      </button>
-    }>
-      {/* Name field */}
-      <div style={{ marginBottom: '1rem' }}>
-        <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.3rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-          Character Name
-        </label>
-        <input
-          type="text"
-          value={name}
-          onChange={e => setName(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && canCreate && handleConfirm()}
-          placeholder="e.g. Hot Pie"
-          style={inputStyle}
-          autoFocus
-        />
-      </div>
-
-      {/* System picker */}
-      <div style={{ marginBottom: '0.5rem' }}>
-        <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.5rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-          Game System
-        </label>
-        {loading && <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>Loading…</div>}
-        {!loading && sheets.length === 0 && (
-          <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>
-            No sheet bundles available. Drop a bundle into <code>/bundles</code> and refresh in the admin panel.
-          </div>
-        )}
-
-        {/* Bounded inner scroll. The list is allowed to grow up to ~40% of the
-            viewport before it scrolls on its own — keeps the name field and
-            Create button reachable no matter how many bundles you have. */}
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.4rem',
-          maxHeight: 'clamp(10rem, 40vh, 22rem)',
-          overflowY: 'auto',
-          // Tiny inner padding so the focus ring / hover border isn't clipped
-          // by the scroll container's right edge.
-          paddingRight: sheets.length > 4 ? '0.25rem' : 0,
-        }}>
+    <Dialog title="New character" onClose={onCancel}
+      footer={<button type="button" className="ck-primary" onClick={create} disabled={!canCreate}><PlusIcon size={15} />Create character</button>}>
+      <label className="ck-lbl" htmlFor="nc-name">Name</label>
+      <label className="ck-field">
+        <input id="nc-name" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && create()}
+          placeholder="Hot Pie" autoComplete="off" autoFocus />
+      </label>
+      <div className="ck-lbl" style={{ paddingTop: '.5rem' }}>System</div>
+      {loading ? (
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : sheets.length === 0 ? (
+        <div className="ck-quiet">No sheets are offered yet. An admin can add one under Admin, Sheets.</div>
+      ) : (
+        <div className="ck-picks" role="radiogroup" aria-label="System">
           {sheets.map(s => (
-            <div
-              key={s.sheetId}
-              onClick={() => setSelected(s.sheetId)}
-              style={{
-                padding: '0.6rem 0.8rem',
-                border: `1px solid ${selected === s.sheetId ? 'var(--accent)' : 'var(--border)'}`,
-                borderRadius: '2px',
-                cursor: 'pointer',
-                background: selected === s.sheetId ? 'rgba(180,140,60,0.08)' : 'transparent',
-                transition: 'border-color 0.15s',
-                flex: '0 0 auto',                  // don't let flex shrink rows when scrolling
-              }}
-            >
-              <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>{s.name}</div>
-              {s.version && <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', marginTop: '2px' }}>v{s.version}</div>}
-            </div>
+            <button key={s.sheetId} type="button" className="ck-pick" role="radio" aria-checked={selected === s.sheetId} onClick={() => setSelected(s.sheetId)}>
+              <span className="ic"><FileIcon size={18} /></span>
+              <span><span className="t">{s.name}</span>{s.version && <span className="d">Version {s.version}</span>}</span>
+              <span className="tick"><CheckIcon size={18} /></span>
+            </button>
           ))}
         </div>
-      </div>
-    </Modal>
+      )}
+    </Dialog>
   );
 }
 
 // ─── Rename Modal ─────────────────────────────────────────────────────────────
-function RenameModal({ character, onConfirm, onCancel }) {
-  const [name,     setName]     = useState(character.name || '');
-  const [working,  setWorking]  = useState(false);
-  const [error,    setError]    = useState('');
-
-  const handleConfirm = async () => {
-    const trimmed = name.trim();
-    if (!trimmed || trimmed === character.name) { onCancel(); return; }
-    setWorking(true);
-    setError('');
-    const res = await fetch(`/api/characters/${character.id}/rename`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: trimmed }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      onConfirm(character.id, data.id, data.name);
-    } else {
-      setError('Rename failed. Please try again.');
-      setWorking(false);
-    }
+// Inline rename field, shown in place of the name in a row. Enter or clicking
+// away saves; Esc cancels. Uncontrolled on purpose: typing doesn't re-render
+// the list.
+function RenameInput({ initial, onDone, onCancel }) {
+  const ref  = useRef(null);
+  const done = useRef(false);   // Enter, then blur from the unmount, must not save twice
+  useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  const finish = (save) => {
+    if (done.current) return;
+    done.current = true;
+    save ? onDone(ref.current.value) : onCancel();
   };
-
   return (
-    <Modal title="Rename Character" subtitle={`Currently: ${character.name || 'Unnamed'}`} onClose={onCancel} footer={
-      <button
-        className="btn-primary"
-        onClick={handleConfirm}
-        disabled={working || !name.trim() || name.trim() === character.name}
-        style={{ opacity: (name.trim() && name.trim() !== character.name) ? 1 : 0.4 }}
-      >
-        {working ? 'Renaming…' : 'Rename'}
-      </button>
-    }>
-      <input
-        type="text"
-        value={name}
-        onChange={e => setName(e.target.value)}
-        onKeyDown={e => e.key === 'Enter' && handleConfirm()}
-        style={inputStyle}
-        autoFocus
-      />
-      {error && <div style={{ color: 'var(--red)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', marginTop: '0.5rem' }}>{error}</div>}
-    </Modal>
-  );
-}
-
-// ─── Admin Panel ──────────────────────────────────────────────────────────────
-function RoleChip({ label, active, onClick, disabled }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={disabled ? "You can't change your own admin role" : undefined}
-      style={{
-        fontFamily: 'var(--font-mono)',
-        fontSize: '0.58rem',
-        letterSpacing: '0.1em',
-        textTransform: 'uppercase',
-        padding: '0.18rem 0.5rem',
-        borderRadius: '2px',
-        cursor: disabled ? 'default' : 'pointer',
-        border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-        background: active ? 'var(--accent-glow)' : 'transparent',
-        color: active ? 'var(--text-accent)' : 'var(--text-dim)',
-        opacity: disabled ? 0.45 : 1,
-        transition: 'all 0.12s',
+    <input
+      ref={ref}
+      defaultValue={initial}
+      aria-label="Character name"
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === 'Enter')  finish(true);
+        if (e.key === 'Escape') finish(false);
       }}
-    >
-      {label}
-    </button>
+      onBlur={() => finish(true)}
+    />
   );
 }
 
-// Reusable swatch row — used for both the personal picker and the admin default.
-function ThemeSwatches({ value, onPick }) {
-  return (
-    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-      {Object.entries(THEMES).map(([key, t]) => {
-        const active = value === key;
-        return (
-          <button key={key} type="button" onClick={() => onPick(key)}
-            style={{
-              display: 'flex', alignItems: 'center', gap: '0.4rem',
-              padding: '0.3rem 0.6rem', borderRadius: '2px', cursor: 'pointer',
-              fontFamily: 'var(--font-body)', fontSize: '0.85rem',
-              border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-              background: active ? 'var(--accent-glow)' : 'var(--bg-raised)',
-              color: active ? 'var(--text-accent)' : 'var(--text-secondary)',
-            }}>
-            <span style={{ width: '0.8rem', height: '0.8rem', borderRadius: '50%', background: t.vars['--accent'], border: '1px solid rgba(0,0,0,0.3)' }} />
-            {t.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+// Calm dates for rows: "Jun 21" this year, "Jun 21, 2025" otherwise. The full
+// date lives in the tooltip.
+function shortDate(d) {
+  const dt = new Date(d);
+  if (isNaN(dt)) return '';
+  const opts = dt.getFullYear() === new Date().getFullYear()
+    ? { month: 'short', day: 'numeric' }
+    : { month: 'short', day: 'numeric', year: 'numeric' };
+  return dt.toLocaleDateString(undefined, opts);
 }
-
-// Sort option definitions — label is what's shown, value is what's persisted
-// and what `sortChars` (below) switches on. Keep this the single source of
-// truth so adding a future option (e.g. once createdAt exists) is one line.
-const SORT_OPTIONS = [
-  { value: 'updatedAt', label: 'Recently Modified' },
-  { value: 'name',      label: 'Name (A–Z)' },
-];
-
-// Reusable sort-order row — same shape as ThemeSwatches so Appearance reads
-// as one consistent picker pattern rather than two different UI idioms.
-function SortOptions({ value, onPick }) {
-  return (
-    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-      {SORT_OPTIONS.map(({ value: key, label }) => {
-        const active = value === key;
-        return (
-          <button key={key} type="button" onClick={() => onPick(key)}
-            style={{
-              padding: '0.3rem 0.6rem', borderRadius: '2px', cursor: 'pointer',
-              fontFamily: 'var(--font-body)', fontSize: '0.85rem',
-              border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-              background: active ? 'var(--accent-glow)' : 'var(--bg-raised)',
-              color: active ? 'var(--text-accent)' : 'var(--text-secondary)',
-            }}>
-            {label}
-          </button>
-        );
-      })}
-    </div>
-  );
+function longDate(d) {
+  const dt = new Date(d);
+  return isNaN(dt) ? '' : dt.toLocaleDateString(undefined, { dateStyle: 'long' });
 }
 
 // Sorts a character array in place-safe fashion (returns a new array) per the
@@ -854,52 +647,36 @@ function sortChars(list, sortBy) {
   if (sortBy === 'name') {
     sorted.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   } else {
-    // 'updatedAt' (default) — newest first; characters missing the field
-    // (shouldn't happen post-creation, but defensive) sort to the bottom.
     sorted.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   }
   return sorted;
 }
 
-// Dice size picker — same row-of-buttons shape as ThemeSwatches/SortOptions for
-// consistency, but the button content is a scaled die glyph so the "bigger"
-// meaning is conveyed visually rather than only by the label.
-const DICE_SIZE_OPTIONS = [
-  { value: 1, label: 'Tiny',   iconSize: 14 },
-  { value: 2, label: 'Small',  iconSize: 18 },
-  { value: 3, label: 'Normal', iconSize: 22 },
-  { value: 4, label: 'Large',  iconSize: 26 },
-  { value: 5, label: 'Huge',   iconSize: 30 },
-];
-
-function DiceSizeOptions({ value, onPick }) {
+// Theme tiles — a dark preview strip with the theme's accent bar. Shared by
+// Appearance (your own theme) and Admin (the default theme).
+function ThemeTiles({ value, onPick, label }) {
   return (
-    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'stretch' }}>
-      {DICE_SIZE_OPTIONS.map(({ value: key, label, iconSize }) => {
-        const active = value === key;
-        return (
-          <button key={key} type="button" onClick={() => onPick(key)}
-            title={label} aria-label={label}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              minWidth: 44, height: 44, padding: '0.3rem 0.5rem',
-              borderRadius: '2px', cursor: 'pointer',
-              border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
-              background: active ? 'var(--accent-glow)' : 'var(--bg-raised)',
-              color: active ? 'var(--text-accent)' : 'var(--text-secondary)',
-            }}>
-            <DiceIcon size={iconSize} />
-          </button>
-        );
-      })}
+    <div className="ck-swatches" role="radiogroup" aria-label={label}>
+      {Object.entries(THEMES).map(([key, t]) => (
+        <button key={key} type="button" className="ck-sw" role="radio" aria-checked={value === key} onClick={() => onPick(key)}>
+          <span className="pv" style={{ background: t.vars['--bg-deep'] }}>
+            <i style={{ background: t.vars['--accent'] }} />
+            <b><CheckIcon size={12} /></b>
+          </span>
+          {t.label}
+        </button>
+      ))}
     </div>
   );
 }
 
-// Personal theme picker — available to every user from the header menu.
+// Dice size: the value is what's stored (1–5); the glyph grows with it.
+const DICE_SIZES = [['Tiny', 12], ['Small', 15], ['Normal', 18], ['Large', 21], ['Huge', 24]];
+
+// Your own look. Every choice applies as you tap, so there's no Save.
 function AppearanceModal({ user, onUser, onClose }) {
-  const [theme, setTheme]   = useState(user?.theme  || 'tavern');
-  const [sortBy, setSortBy] = useState(user?.sortBy || 'updatedAt');
+  const [theme, setTheme]         = useState(user?.theme  || 'tavern');
+  const [sortBy, setSortBy]       = useState(user?.sortBy || 'updatedAt');
   const [diceScale, setDiceScale] = useState(user?.diceScale ?? 3);
 
   const pick = async (key) => {
@@ -911,8 +688,8 @@ function AppearanceModal({ user, onUser, onClose }) {
 
   const pickSort = async (key) => {
     setSortBy(key);
-    onUser?.(u => ({ ...(u || {}), sortBy: key }));    // keep App's user in sync — CharacterList reads user.sortBy
-    await api.setMySortBy(key);                        // persist to this user's record
+    onUser?.(u => ({ ...(u || {}), sortBy: key }));    // CharacterList reads user.sortBy
+    await api.setMySortBy(key);
   };
 
   const pickDiceScale = async (val) => {
@@ -922,217 +699,147 @@ function AppearanceModal({ user, onUser, onClose }) {
   };
 
   return (
-    <Modal title="Appearance" subtitle="Your Theme" onClose={onClose} hideCancel
-      footer={<button className="btn-ghost" onClick={onClose}>Close</button>}>
-      <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-        Choose a theme for yourself — this only changes how the app looks for you.
+    <Dialog title="Appearance" size="md" onClose={onClose}>
+      <div className="ck-sec">Theme <Info tip="Only changes how Keep looks for you" /></div>
+      <ThemeTiles value={theme} onPick={pick} label="Theme" />
+      <div className="ck-set">
+        <span className="l">Sort characters by</span>
+        <span className="ck-seg" role="group" aria-label="Sort characters by">
+          <button type="button" aria-pressed={sortBy === 'updatedAt'} onClick={() => pickSort('updatedAt')}>Last changed</button>
+          <button type="button" aria-pressed={sortBy === 'name'} onClick={() => pickSort('name')}>Name</button>
+        </span>
       </div>
-      <ThemeSwatches value={theme} onPick={pick} />
-
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', margin: '1.25rem 0 0.5rem' }}>
-        Sort Characters By
+      <div className="ck-set">
+        <span className="l">Dice size</span>
+        <span className="ck-seg tall" role="group" aria-label="Dice size">
+          {DICE_SIZES.map(([label, px], i) => (
+            <button key={label} type="button" className="die" aria-pressed={diceScale === i + 1} onClick={() => pickDiceScale(i + 1)}
+              aria-label={label} title={label}>
+              <DiceIcon size={px} />
+            </button>
+          ))}
+        </span>
       </div>
-      <SortOptions value={sortBy} onPick={pickSort} />
-
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', margin: '1.25rem 0 0.5rem' }}>
-        Dice Size
-      </div>
-      <DiceSizeOptions value={diceScale} onPick={pickDiceScale} />
-    </Modal>
+    </Dialog>
   );
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// AdminModal — three tabs: Settings, Users, Sheets.
+// AdminModal — one window with four tabs: Settings, Users, Sheets, Logs.
 //
-// Why tabs rather than collapsible sections: the panel does three unrelated
-// jobs (app config, user management, sheet registry) and each grows on its
-// own axis. Tabs scope what's on screen to one job, so adding a new user
-// doesn't push settings off the top and the user list doesn't grow without
-// bound inside one shared scroll.
+// Each tab manages its own state and its own data load. The shell owns the
+// window (title, ×, Esc), the sliding tab pill, and the app settings that the
+// Settings tab edits. Messages ("Created Sam", errors, Undo) go through the
+// same bottom note the character list uses, passed in as `showNote` and
+// `withUndo`, so there is one note on screen, never two.
 //
-// Each tab manages its own state and its own data load. The shell only owns
-// the active-tab selection and the close button.
+// Esc closes from the inside out: an open ⋯ menu first (ActionMenu handles
+// that), then an inline form (the form's own onKeyDown stops the key), and
+// only then the window.
 // ──────────────────────────────────────────────────────────────────────────────
+const ADMIN_TABS = [
+  { id: 'settings', label: 'Settings', Icon: GearIcon  },
+  { id: 'users',    label: 'Users',    Icon: UsersIcon },
+  { id: 'sheets',   label: 'Sheets',   Icon: FileIcon  },
+  { id: 'logs',     label: 'Logs',     Icon: LogIcon   },
+];
+const ROLE_LABELS = { admin: 'Admin', gm: 'GM', player: 'Player' };
+
+// Esc inside an inline form cancels the form, and stops there so the window
+// stays open.
+const escCancels = (cancel) => (e) => {
+  if (e.key === 'Escape') { e.stopPropagation(); cancel(); }
+};
+
 function AdminTabs({ active, onChange }) {
-  const tabs = [
-    { id: 'settings', label: 'Settings' },
-    { id: 'users',    label: 'Users'    },
-    { id: 'sheets',   label: 'Sheets'   },
-    { id: 'logs',     label: 'Logs'     },
-  ];
+  const listRef = useRef(null);
+  const [pill, setPill] = useState(null);   // { x, w }
+
+  // Slide the pill under the selected tab. Measured after paint, again when
+  // the fonts finish loading (widths change), and on resize.
+  useLayoutEffect(() => {
+    const place = () => {
+      const cur = listRef.current?.querySelector('[aria-selected="true"]');
+      if (cur) setPill({ x: cur.offsetLeft, w: cur.offsetWidth });
+    };
+    place();
+    document.fonts?.ready.then(place);
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [active]);
+
   return (
-    <div role="tablist" style={{
-      display: 'flex',
-      gap: '0.25rem',
-      borderBottom: '1px solid var(--border)',
-      marginBottom: '1rem',
-      // Sticks the tab bar to the top of the modal body so it stays visible
-      // when a tab's own content scrolls.
-      position: 'sticky', top: 0,
-      background: 'var(--bg-surface)',
-      zIndex: 1,
-    }}>
-      {tabs.map(t => {
-        const isActive = t.id === active;
-        return (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            onClick={() => onChange(t.id)}
-            style={{
-              padding: '0.55rem 0.9rem',
-              cursor: 'pointer',
-              background: 'transparent',
-              border: 'none',
-              borderBottom: '2px solid ' + (isActive ? 'var(--accent)' : 'transparent'),
-              color: isActive ? 'var(--text-accent)' : 'var(--text-dim)',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '0.7rem',
-              letterSpacing: '0.12em',
-              textTransform: 'uppercase',
-              transition: 'all 0.12s',
-              // Overlap the parent's bottom border so the active underline sits
-              // flush rather than floating a pixel above it.
-              marginBottom: '-1px',
-            }}
-          >
-            {t.label}
-          </button>
-        );
-      })}
+    <div className="ck-tabs" role="tablist" ref={listRef}>
+      {pill && <span className="pill" style={{ width: pill.w, transform: `translateX(${pill.x}px)` }} />}
+      {ADMIN_TABS.map(({ id, label, Icon }) => (
+        <button key={id} type="button" role="tab" aria-selected={id === active} onClick={() => onChange(id)}>
+          <Icon size={15} />{label}
+        </button>
+      ))}
     </div>
   );
+}
+
+function Switch({ on, onClick, label, title }) {
+  return <button type="button" className="ck-switch" role="switch" aria-checked={!!on} aria-label={label} title={title} onClick={onClick} />;
+}
+
+function Info({ tip }) {
+  return <span className="ck-info" title={tip}><InfoIcon size={14} /></span>;
 }
 
 // ── Settings tab ───────────────────────────────────────────────────────────
-function AdminSettingsTab({ settings, setSettings, setError }) {
-  const toggleLinks = async () => {
-    const next = !settings.allowExternalLinks;
-    setSettings(s => ({ ...s, allowExternalLinks: next }));   // optimistic
-    const res = await api.updateSettings({ allowExternalLinks: next });
-    if (res?.error) { setSettings(s => ({ ...s, allowExternalLinks: !next })); setError(res.error); }
-  };
+const ADMIN_SWITCHES = [
+  ['allowExternalLinks',       'Links to other sites',      'When off, links in sheets that lead off this site show as plain text'],
+  ['allowAttachments',         'File attachments',          'Players can keep PDFs, documents, spreadsheets and images with a character'],
+  ['allowUserListForTransfer', 'Hand characters to anyone', 'When off, Assign ownership only lists admins'],
+];
 
-  const toggleAttachments = async () => {
-    const next = !settings.allowAttachments;
-    setSettings(s => ({ ...s, allowAttachments: next }));     // optimistic
-    const res = await api.updateSettings({ allowAttachments: next });
-    if (res?.error) { setSettings(s => ({ ...s, allowAttachments: !next })); setError(res.error); }
-  };
-
-  const toggleUserListForTransfer = async () => {
-    const next = !settings.allowUserListForTransfer;
-    setSettings(s => ({ ...s, allowUserListForTransfer: next }));
-    const res = await api.updateSettings({ allowUserListForTransfer: next });
-    if (res?.error) { setSettings(s => ({ ...s, allowUserListForTransfer: !next })); setError(res.error); }
+function AdminSettingsTab({ settings, setSettings, onError }) {
+  // Optimistic: flip on screen at once, put it back if the server says no.
+  const toggle = async (key) => {
+    const next = !settings[key];
+    setSettings(s => ({ ...s, [key]: next }));
+    const res = await api.updateSettings({ [key]: next });
+    if (res?.error) { setSettings(s => ({ ...s, [key]: !next })); onError(res.error); }
   };
 
   const pickTheme = async (key) => {
-    setSettings(s => ({ ...s, theme: key }));           // default for share pages / new users
+    const prev = settings.theme;
+    setSettings(s => ({ ...s, theme: key }));   // default for share pages / new users
     const res = await api.updateSettings({ theme: key });
-    if (res?.error) setError(res.error);
+    if (res?.error) { setSettings(s => ({ ...s, theme: prev })); onError(res.error); }
   };
 
   return (
-    <div>
-      <div style={{ marginBottom: '0.9rem' }}>
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>Default theme</div>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginBottom: '0.4rem' }}>
-          Used for share pages and users who haven't picked their own.
-        </div>
-        <ThemeSwatches value={settings.theme} onPick={pickTheme} />
-      </div>
+    <>
+      <div className="ck-sec">Default theme <Info tip="Used for share pages and for anyone who hasn't picked their own theme" /></div>
+      <ThemeTiles value={settings.theme} onPick={pickTheme} label="Default theme" />
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
-        <div>
-          <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Allow external links in sheets</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '0.1rem' }}>
-            When off, off-site links in sheet content render as plain text.
-          </div>
+      <div className="ck-sec" style={{ paddingTop: '.75rem' }}>Sheets and characters</div>
+      {ADMIN_SWITCHES.map(([key, label, tip]) => (
+        <div className="ck-set" key={key}>
+          <span className="l">{label}<Info tip={tip} /></span>
+          <Switch on={settings[key]} label={label} onClick={() => toggle(key)} />
         </div>
-        <button type="button" onClick={toggleLinks} role="switch" aria-checked={settings.allowExternalLinks}
-          title={settings.allowExternalLinks ? 'External links allowed' : 'External links blocked'}
-          style={{
-            flexShrink: 0, width: '2.6rem', height: '1.4rem', borderRadius: '1rem', cursor: 'pointer',
-            border: '1px solid ' + (settings.allowExternalLinks ? 'var(--accent)' : 'var(--border)'),
-            background: settings.allowExternalLinks ? 'var(--accent-glow)' : 'var(--bg-input)',
-            position: 'relative', transition: 'all 0.15s',
-          }}>
-          <span style={{
-            position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-            left: settings.allowExternalLinks ? 'calc(100% - 1.15rem)' : '0.15rem',
-            width: '1rem', height: '1rem', borderRadius: '50%',
-            background: settings.allowExternalLinks ? 'var(--accent)' : 'var(--text-dim)',
-            transition: 'all 0.15s',
-          }} />
-        </button>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginTop: '0.9rem' }}>
-        <div>
-          <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Allow file attachments</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '0.1rem' }}>
-            Lets players keep PDFs, docs, spreadsheets and images with a character.
-          </div>
-        </div>
-        <button type="button" onClick={toggleAttachments} role="switch" aria-checked={settings.allowAttachments}
-          title={settings.allowAttachments ? 'Attachments allowed' : 'Attachments disabled'}
-          style={{
-            flexShrink: 0, width: '2.6rem', height: '1.4rem', borderRadius: '1rem', cursor: 'pointer',
-            border: '1px solid ' + (settings.allowAttachments ? 'var(--accent)' : 'var(--border)'),
-            background: settings.allowAttachments ? 'var(--accent-glow)' : 'var(--bg-input)',
-            position: 'relative', transition: 'all 0.15s',
-          }}>
-          <span style={{
-            position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-            left: settings.allowAttachments ? 'calc(100% - 1.15rem)' : '0.15rem',
-            width: '1rem', height: '1rem', borderRadius: '50%',
-            background: settings.allowAttachments ? 'var(--accent)' : 'var(--text-dim)',
-            transition: 'all 0.15s',
-          }} />
-        </button>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginTop: '0.9rem' }}>
-        <div>
-          <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Show all users for transfer</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '0.1rem' }}>
-            When off, "Assign Ownership" only shows admins. When on, all users appear in the list.
-          </div>
-        </div>
-        <button type="button" onClick={toggleUserListForTransfer} role="switch" aria-checked={settings.allowUserListForTransfer}
-          title={settings.allowUserListForTransfer ? 'All users shown for transfer' : 'Only admins shown for transfer'}
-          style={{
-            flexShrink: 0, width: '2.6rem', height: '1.4rem', borderRadius: '1rem', cursor: 'pointer',
-            border: '1px solid ' + (settings.allowUserListForTransfer ? 'var(--accent)' : 'var(--border)'),
-            background: settings.allowUserListForTransfer ? 'var(--accent-glow)' : 'var(--bg-input)',
-            position: 'relative', transition: 'all 0.15s',
-          }}>
-          <span style={{
-            position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-            left: settings.allowUserListForTransfer ? 'calc(100% - 1.15rem)' : '0.15rem',
-            width: '1rem', height: '1rem', borderRadius: '50%',
-            background: settings.allowUserListForTransfer ? 'var(--accent)' : 'var(--text-dim)',
-            transition: 'all 0.15s',
-          }} />
-        </button>
-      </div>
-    </div>
+      ))}
+    </>
   );
 }
 
 // ── Users tab ──────────────────────────────────────────────────────────────
-function AdminUsersTab({ currentUser, setError }) {
+function AdminUsersTab({ currentUser, onError, showNote, withUndo }) {
   const [users,    setUsers]    = useState([]);
   const [loading,  setLoading]  = useState(true);
   const [filter,   setFilter]   = useState('');
+  const [adding,   setAdding]   = useState(false);
   const [newName,  setNewName]  = useState('');
   const [newPass,  setNewPass]  = useState('');
   const [newRoles, setNewRoles] = useState({ admin: false, gm: false, player: true });
   const [creating, setCreating] = useState(false);
+  const [pwFor,    setPwFor]    = useState(null);   // username whose password row is open
+  const [pw,       setPw]       = useState('');
+  const nameRef = useRef(null);
 
   useEffect(() => {
     api.getUsers().then(u => {
@@ -1141,12 +848,12 @@ function AdminUsersTab({ currentUser, setError }) {
     });
   }, []);
 
+  useEffect(() => { if (adding) nameRef.current?.focus(); }, [adding]);
+
   const isSelf = (u) => u.username === currentUser?.username;
 
-  // Filter first (case-insensitive substring), then alphabetize, then pin self
-  // to the top. Self pins even when the filter would otherwise have hidden it
-  // — no: we pin only if self is still in the filtered set. Filtering self out
-  // is a valid user action ("show me everyone except me"), so we respect it.
+  // Filter (case-insensitive substring), alphabetize, then pin yourself to the
+  // top — but only if you're still in the filtered set.
   const orderedUsers = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     const filtered = needle
@@ -1169,200 +876,188 @@ function AdminUsersTab({ currentUser, setError }) {
     const res = await api.updateUser(u.username, { [role]: next });
     if (res?.error) {
       setUsers(prev => prev.map(x => (x.username === u.username ? { ...x, [role]: !next } : x))); // revert
-      setError(res.error);
+      onError(res.error);
     }
   };
 
-  const resetPassword = async (u) => {
-    const pw = window.prompt(`Set a new password for "${u.username}":`);
+  const openPassword = (u) => { setPw(''); setPwFor(u.username); };
+  const closePassword = () => { setPwFor(null); setPw(''); };
+  const savePassword = async () => {
     if (!pw) return;
-    const res = await api.updateUser(u.username, { password: pw });
-    if (res?.error) setError(res.error);
-    else window.alert(`Password updated for ${u.username}.`);
+    const name = pwFor;
+    const res = await api.updateUser(name, { password: pw });
+    if (res?.error) { onError(res.error); return; }   // keep the row open so they can fix it
+    closePassword();
+    showNote(`Password set for ${name}`);
   };
 
-  const removeUser = async (u) => {
-    if (!window.confirm(`Delete user "${u.username}"? This cannot be undone.`)) return;
-    const res = await api.deleteUser(u.username);
-    if (res?.ok) setUsers(prev => prev.filter(x => x.username !== u.username));
-    else setError(res?.error || 'Could not delete user.');
+  // Deleting a user removes only the account; their characters stay on disk.
+  // Undo for 5 seconds instead of an "are you sure?".
+  const removeUser = (u) => {
+    let idx = -1;
+    withUndo(`Deleted ${u.username}. Their characters stay.`, {
+      apply:  () => setUsers(prev => { idx = prev.indexOf(u); return prev.filter(x => x !== u); }),
+      revert: () => setUsers(prev => (prev.includes(u) ? prev : [...prev.slice(0, Math.max(idx, 0)), u, ...prev.slice(Math.max(idx, 0))])),
+      commit: async () => !!(await api.deleteUser(u.username))?.ok,
+      failText: `Couldn't delete ${u.username}. Try again.`,
+    });
   };
 
+  const cancelAdd = () => {
+    setAdding(false); setNewName(''); setNewPass('');
+    setNewRoles({ admin: false, gm: false, player: true });
+  };
   const createUser = async () => {
     const username = newName.trim();
-    if (!username || !newPass || creating) return;
+    if (!username) { nameRef.current?.focus(); return; }
+    if (!newPass || creating) return;
     setCreating(true);
-    setError('');
     const res = await api.createUser({ username, password: newPass, ...newRoles });
     setCreating(false);
     if (res?.username) {
       setUsers(prev => [...prev, res]);
-      setNewName('');
-      setNewPass('');
-      setNewRoles({ admin: false, gm: false, player: true });
+      cancelAdd();
+      showNote(`Created ${res.username}`);
     } else {
-      setError(res?.error || 'Could not create user.');
+      onError(res?.error || 'Could not create user.');
     }
   };
+  const onFormEnter = (e) => { if (e.key === 'Enter') createUser(); };
 
-  const canCreate = newName.trim() && newPass && !creating;
+  const rolesText = (u) => ['admin', 'gm', 'player'].filter(r => u[r]).map(r => ROLE_LABELS[r]).join(', ') || 'No role';
+  const showFilter = users.length > 6 || filter;
 
   return (
-    <div>
-      {/* Filter row — substring match, case-insensitive. No debounce; even at
-          hundreds of users the cost is trivial. */}
-      <input
-        type="text"
-        value={filter}
-        onChange={e => setFilter(e.target.value)}
-        placeholder={`Filter ${users.length} user${users.length === 1 ? '' : 's'}…`}
-        style={{ ...inputStyle, marginBottom: '0.6rem' }}
-      />
+    <>
+      <div className="ck-bar2">
+        {showFilter ? (
+          <label className="ck-field">
+            <SearchIcon size={15} />
+            <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a user" aria-label="Find a user" />
+          </label>
+        ) : <span style={{ flex: 1 }} />}
+        {!adding && (
+          <button type="button" className="ck-primary" onClick={() => setAdding(true)}>
+            <PlusIcon size={15} />New user
+          </button>
+        )}
+      </div>
 
-      {loading ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>Loading users…</div>
-      ) : orderedUsers.length === 0 ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem', fontFamily: 'var(--font-mono)' }}>
-          No matches.
-        </div>
-      ) : (
-        // Bounded inner scroll. The list is the part that grows with N; we cap
-        // it so Create User stays visible at the bottom of the modal. clamp()
-        // keeps it sensible on both phone and desktop heights.
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.5rem',
-          maxHeight: 'clamp(12rem, 45vh, 26rem)',
-          overflowY: 'auto',
-          paddingRight: orderedUsers.length > 4 ? '0.25rem' : 0,
-        }}>
-          {orderedUsers.map(u => (
-            <div
-              key={u.username}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '0.75rem',
-                flexWrap: 'wrap',
-                padding: '0.6rem 0.75rem',
-                background: 'var(--bg-raised)',
-                border: '1px solid ' + (isSelf(u) ? 'var(--accent-glow)' : 'var(--border)'),
-                borderRadius: '2px',
-                flex: '0 0 auto',
-              }}
-            >
-              <div style={{ minWidth: '5rem' }}>
-                <span style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                  {u.username}
-                </span>
-                {isSelf(u) && (
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.58rem', color: 'var(--text-dim)', marginLeft: '0.5rem', letterSpacing: '0.1em' }}>
-                    YOU
-                  </span>
-                )}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginLeft: 'auto' }}>
-                <RoleChip label="Admin"  active={!!u.admin}  disabled={isSelf(u)} onClick={() => toggleRole(u, 'admin')} />
-                <RoleChip label="GM"     active={!!u.gm}     onClick={() => toggleRole(u, 'gm')} />
-                <RoleChip label="Player" active={!!u.player} onClick={() => toggleRole(u, 'player')} />
-                <ActionMenu
-                  items={[
-                    { label: 'Reset Password', onClick: () => resetPassword(u) },
-                    !isSelf(u) && { label: 'Delete', danger: true, onClick: () => removeUser(u) },
-                  ]}
-                />
-              </div>
-            </div>
-          ))}
+      {adding && (
+        <div className="ck-form" onKeyDown={escCancels(cancelAdd)}>
+          <div className="two">
+            <label className="ck-field">
+              <input ref={nameRef} value={newName} onChange={e => setNewName(e.target.value)} onKeyDown={onFormEnter}
+                placeholder="Username" aria-label="Username" autoComplete="off" />
+            </label>
+            <label className="ck-field">
+              <input type="password" value={newPass} onChange={e => setNewPass(e.target.value)} onKeyDown={onFormEnter}
+                placeholder="Password, 10 or more characters" aria-label="Password" autoComplete="new-password" />
+            </label>
+          </div>
+          <div className="ck-checks">
+            {['admin', 'gm', 'player'].map(r => (
+              <button key={r} type="button" className="ck-check" role="checkbox" aria-checked={newRoles[r]}
+                onClick={() => setNewRoles(x => ({ ...x, [r]: !x[r] }))}>
+                <CheckIcon size={14} />{ROLE_LABELS[r]}
+              </button>
+            ))}
+            <span style={{ flex: 1 }} />
+            <button type="button" className="ck-ghost" onClick={cancelAdd}>Cancel</button>
+            <button type="button" className="ck-primary" onClick={createUser} disabled={creating}>
+              {creating ? 'Creating…' : 'Create user'}
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Create user — stays put below the (scrollable) list. */}
-      <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.6rem' }}>
-          Create User
+      {loading ? (
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : (
+        <div className="ck-rows">
+          {orderedUsers.map(u => {
+            const open = pwFor === u.username;
+            return (
+              <div key={u.username} className={'ck-row plain' + (open ? ' open' : '')}>
+                <div className="ck-pic">{u.username[0]?.toUpperCase()}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="ck-name body">{u.username}</div>
+                  <div className="ck-meta">
+                    <span><span className="t">{rolesText(u)}</span></span>
+                    {isSelf(u) && <span className="ck-badge">You</span>}
+                  </div>
+                </div>
+                <div className="ck-right">
+                  <ActionMenu
+                    ariaLabel={`Actions for ${u.username}`}
+                    items={[
+                      { label: 'Admin',  checked: !!u.admin,  onClick: () => toggleRole(u, 'admin'),
+                        disabled: isSelf(u), title: isSelf(u) ? "You can't remove your own admin role" : undefined },
+                      { label: 'GM',     checked: !!u.gm,     onClick: () => toggleRole(u, 'gm') },
+                      { label: 'Player', checked: !!u.player, onClick: () => toggleRole(u, 'player') },
+                      { divider: true },
+                      { label: 'Set password', icon: KeyIcon, onClick: () => openPassword(u) },
+                      !isSelf(u) && { label: 'Delete user', icon: TrashIcon, danger: true, onClick: () => removeUser(u) },
+                    ]}
+                  />
+                </div>
+                {open && (
+                  <div className="ck-inline" onKeyDown={escCancels(closePassword)}>
+                    <label className="ck-field" style={{ flex: '1 1 200px' }}>
+                      <input type="password" value={pw} onChange={e => setPw(e.target.value)} autoFocus
+                        onKeyDown={e => { if (e.key === 'Enter') savePassword(); }}
+                        placeholder={`New password for ${u.username}`} aria-label="New password" autoComplete="new-password" />
+                    </label>
+                    <button type="button" className="ck-ghost" onClick={closePassword}>Cancel</button>
+                    <button type="button" className="ck-primary" onClick={savePassword}>Save password</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {orderedUsers.length === 0 && (
+            <div className="ck-quiet">{filter.trim() ? `No user matches “${filter.trim()}”.` : 'No users yet.'}</div>
+          )}
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
-          <input
-            placeholder="username"
-            value={newName}
-            onChange={e => setNewName(e.target.value)}
-            style={{ ...inputStyle, flex: '1 1 8rem' }}
-          />
-          <input
-            placeholder="password"
-            type="password"
-            value={newPass}
-            onChange={e => setNewPass(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') createUser(); }}
-            style={{ ...inputStyle, flex: '1 1 8rem' }}
-          />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-          <RoleChip label="Admin"  active={newRoles.admin}  onClick={() => setNewRoles(r => ({ ...r, admin: !r.admin }))} />
-          <RoleChip label="GM"     active={newRoles.gm}     onClick={() => setNewRoles(r => ({ ...r, gm: !r.gm }))} />
-          <RoleChip label="Player" active={newRoles.player} onClick={() => setNewRoles(r => ({ ...r, player: !r.player }))} />
-          <button
-            className="btn-primary"
-            onClick={createUser}
-            disabled={!canCreate}
-            style={{ marginLeft: 'auto', opacity: canCreate ? 1 : 0.4 }}
-          >
-            {creating ? 'Creating…' : '+ Create'}
-          </button>
-        </div>
-      </div>
-    </div>
+      )}
+    </>
   );
 }
 
 // ── Sheets tab ─────────────────────────────────────────────────────────────
-// Loads the full registry via ?all=1 so disabled rows show up too. Each row
-// exposes an enable/disable toggle and a delete action (registry-only — the
-// bundle folder on disk is preserved). The Refresh button re-runs the bundle
-// scan so a freshly dropped-in bundle folder shows up without a restart.
-function AdminSheetsTab({ setError }) {
+// Loads the full registry via ?all=1 so switched-off sheets show too. The
+// switch decides whether a sheet is offered for new characters; Delete removes
+// the sheet's folder and its registry row, so it keeps a confirm (inline, on
+// the row) rather than an Undo — the folder can't be put back.
+function AdminSheetsTab({ onError, showNote }) {
   const [sheets,     setSheets]     = useState([]);
   const [loading,    setLoading]    = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshMsg, setRefreshMsg] = useState('');
+  const [confirmId,  setConfirmId]  = useState(null);
 
   const load = async () => {
     const data = await api.getAllSheets();
-    if (data?.error) {
-      setError(data.error);
-      setSheets([]);
-    } else {
-      setSheets(Array.isArray(data) ? data : []);
-    }
+    if (data?.error) { onError(data.error); setSheets([]); }
+    else setSheets(Array.isArray(data) ? data : []);
     setLoading(false);
   };
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
 
-  // Alphabetical by name. No self-pinning concept here — every row is equal.
   const ordered = useMemo(
     () => [...sheets].sort((a, b) => (a.name || '').localeCompare(b.name || '')),
     [sheets]
   );
 
+  // Re-scan the bundles folder so a freshly dropped-in sheet shows up without a restart.
   const refresh = async () => {
     setRefreshing(true);
-    setRefreshMsg('');
     const res = await api.refreshSheets();
     setRefreshing(false);
-    if (res?.error) {
-      setError(res.error);
-      return;
-    }
-    // Re-pull the registry to pick up any new rows the scan added.
+    if (res?.error) { onError(res.error); return; }
     await load();
     const added = res?.added?.length || 0;
-    setRefreshMsg(added ? `Found ${added} new bundle${added === 1 ? '' : 's'}.` : 'No new bundles found.');
-    // Fade the toast after a few seconds so it doesn't sit there forever.
-    setTimeout(() => setRefreshMsg(''), 3500);
+    showNote(added ? `Found ${added} new sheet${added === 1 ? '' : 's'}` : 'No new sheets found');
   };
 
   const toggleEnabled = async (s) => {
@@ -1371,126 +1066,72 @@ function AdminSheetsTab({ setError }) {
     const res = await api.setSheetEnabled(s.sheetId, next);
     if (res?.error) {
       setSheets(prev => prev.map(x => x.sheetId === s.sheetId ? { ...x, enabled: !next } : x)); // revert
-      setError(res.error);
+      onError(res.error);
     }
   };
 
   const remove = async (s) => {
-    // Two distinct cases. If the folder is on disk, this is a true destructive
-    // delete (bundle + registry row gone, characters using it stop rendering).
-    // If the folder was already missing, we're just cleaning up an orphan row.
-    const msg = s.present
-      ? `Delete "${s.name}"?\n\nThis removes the bundle folder AND its registry entry. Any character built on this sheet will fail to render. This cannot be undone.`
-      : `Remove "${s.name}" from the registry?\n\nThe bundle folder is already gone — this just clears the orphan row.`;
-    if (!window.confirm(msg)) return;
     const res = await api.deleteSheet(s.sheetId);
-    if (res?.ok) setSheets(prev => prev.filter(x => x.sheetId !== s.sheetId));
-    else setError(res?.error || 'Could not remove sheet.');
+    setConfirmId(null);
+    if (res?.ok) {
+      setSheets(prev => prev.filter(x => x.sheetId !== s.sheetId));
+      showNote(`Deleted ${s.name}`);
+    } else onError(res?.error || 'Could not delete the sheet.');
   };
 
   return (
-    <div>
-      {/* Refresh action — discovers new bundle folders without a restart. */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.7rem' }}>
-        <button
-          type="button"
-          className="btn-ghost"
-          onClick={refresh}
-          disabled={refreshing}
-          style={{ opacity: refreshing ? 0.6 : 1 }}
-        >
-          {refreshing ? 'Scanning…' : 'Refresh Bundles'}
+    <>
+      <div className="ck-bar2">
+        <span style={{ flex: 1 }} />
+        <button type="button" className="ck-ghost" onClick={refresh} disabled={refreshing}>
+          <RefreshIcon size={15} />{refreshing ? 'Looking…' : 'Look for new sheets'}
         </button>
-        {refreshMsg && (
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--text-dim)' }}>
-            {refreshMsg}
-          </span>
-        )}
       </div>
 
       {loading ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem' }}>Loading sheets…</div>
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
       ) : ordered.length === 0 ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>
-          No bundles registered. Drop a bundle folder into <code>/bundles</code> and Refresh.
-        </div>
+        <div className="ck-quiet">No sheets yet. Put a sheet folder in the bundles folder, then look for new sheets.</div>
       ) : (
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.5rem',
-          maxHeight: 'clamp(12rem, 45vh, 26rem)',
-          overflowY: 'auto',
-          paddingRight: ordered.length > 4 ? '0.25rem' : 0,
-        }}>
-          {ordered.map(s => (
-            <div
-              key={s.sheetId}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.75rem',
-                flexWrap: 'wrap',
-                padding: '0.6rem 0.75rem',
-                background: 'var(--bg-raised)',
-                border: '1px solid var(--border)',
-                borderRadius: '2px',
-                flex: '0 0 auto',
-                // Visually dim disabled rows so the state reads at a glance
-                // even when the toggle is off-screen on a narrow modal.
-                opacity: s.enabled ? 1 : 0.55,
-              }}
-            >
-              <div style={{ minWidth: '8rem', flex: '1 1 auto' }}>
-                <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                  {s.name}
-                  {!s.present && (
-                    <span title="Bundle folder not found on disk — only registry row remains"
-                      style={{
-                        fontFamily: 'var(--font-mono)', fontSize: '0.55rem',
-                        color: 'var(--red)', marginLeft: '0.5rem',
-                        letterSpacing: '0.1em', textTransform: 'uppercase',
-                      }}>
-                      MISSING
+        <div className="ck-rows">
+          {ordered.map(s => {
+            const open = confirmId === s.sheetId;
+            return (
+              <div key={s.sheetId} className={'ck-row plain' + (s.enabled ? '' : ' off') + (open ? ' open' : '')}>
+                <div className="ck-pic" style={{ color: 'var(--text-secondary)' }}><FileIcon size={18} /></div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="ck-name body">{s.name}</div>
+                  <div className="ck-meta">
+                    <span><span className="t">Version {s.version || '0.0.0'}</span></span>
+                    <span className="ck-folder">{s.folder}/</span>
+                    {!s.present && <span className="ck-badge" title="The sheet's folder isn't on disk any more"><WarnIcon size={12} />Folder missing</span>}
+                  </div>
+                </div>
+                <div className="ck-right">
+                  <Switch on={s.enabled} label={`Offer ${s.name} for new characters`} onClick={() => toggleEnabled(s)}
+                    title={s.enabled ? 'Offered for new characters' : 'Not offered for new characters. Existing characters still open'} />
+                  <ActionMenu ariaLabel={`Actions for ${s.name}`}
+                    items={[{ label: 'Delete sheet', icon: TrashIcon, danger: true, onClick: () => setConfirmId(s.sheetId) }]} />
+                </div>
+                {open && (
+                  <div className="ck-inline" onKeyDown={escCancels(() => setConfirmId(null))}>
+                    <span style={{ flex: '1 1 240px' }}>
+                      {s.present
+                        ? `Delete ${s.name}? Its folder is removed and characters that use it won't open any more.`
+                        : `Remove ${s.name} from the list? Its folder is already gone.`}
                     </span>
-                  )}
-                </div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '2px' }}>
-                  v{s.version || '0.0.0'} · {s.folder}/
-                </div>
+                    <button type="button" className="ck-ghost" autoFocus onClick={() => setConfirmId(null)}>Cancel</button>
+                    <button type="button" className="ck-danger-fill" onClick={() => remove(s)}>
+                      {s.present ? 'Delete sheet' : 'Remove'}
+                    </button>
+                  </div>
+                )}
               </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: 'auto' }}>
-                {/* Toggle reuses the same switch shape as the settings-tab toggles. */}
-                <button type="button" onClick={() => toggleEnabled(s)} role="switch" aria-checked={!!s.enabled}
-                  title={s.enabled ? 'Enabled — visible in New Character' : 'Disabled — hidden from New Character'}
-                  style={{
-                    flexShrink: 0, width: '2.6rem', height: '1.4rem', borderRadius: '1rem', cursor: 'pointer',
-                    border: '1px solid ' + (s.enabled ? 'var(--accent)' : 'var(--border)'),
-                    background: s.enabled ? 'var(--accent-glow)' : 'var(--bg-input)',
-                    position: 'relative', transition: 'all 0.15s',
-                  }}>
-                  <span style={{
-                    position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-                    left: s.enabled ? 'calc(100% - 1.15rem)' : '0.15rem',
-                    width: '1rem', height: '1rem', borderRadius: '50%',
-                    background: s.enabled ? 'var(--accent)' : 'var(--text-dim)',
-                    transition: 'all 0.15s',
-                  }} />
-                </button>
-                <ActionMenu items={[{ label: 'Delete', danger: true, onClick: () => remove(s) }]} />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
-
-      <div style={{ marginTop: '0.9rem', fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', lineHeight: 1.6 }}>
-        Disable hides a bundle from the New Character picker — existing characters
-        that use it keep working. Delete removes both the bundle folder and the
-        registry row; any character built on a deleted bundle will fail to render.
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -1499,7 +1140,7 @@ function AdminLogsTab() {
   const [logins,        setLogins]        = useState([]);
   const [shareAccesses, setShareAccesses] = useState([]);
   const [loading,       setLoading]       = useState(true);
-  const [subtab,        setSubtab]        = useState('logins');
+  const [which,         setWhich]         = useState('logins');
 
   useEffect(() => {
     api.getLogs().then(data => {
@@ -1511,378 +1152,286 @@ function AdminLogsTab() {
     });
   }, []);
 
-  const fmtDate = (iso) => {
-    if (!iso) return '—';
+  // "Jun 29, 1:32 PM" — in the viewer's own locale.
+  const when = (iso) => {
     const d = new Date(iso);
-    return d.toLocaleDateString() + ' ' + d.toLocaleTimeString();
+    return isNaN(d) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   };
-
-  const fmtMyDate = (iso) => {
-  if (!iso) return "—";
-
-  const d = new Date(iso);
-
-  const yyyy = d.getFullYear();
-  const MM = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-
-  let hh = d.getHours();
-  const tt = hh >= 12 ? "PM" : "AM";
-  hh = hh % 12 || 12;
-
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-
-  return `${yyyy}.${MM}.${dd} ${String(hh).padStart(2, "0")}:${mm}:${ss} ${tt}`;
-};
-
-  const thStyle = {
-    fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)',
-    letterSpacing: '0.1em', textTransform: 'uppercase', padding: '0.4rem 0.6rem',
-    textAlign: 'left', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap',
-    background: 'var(--bg-surface)', position: 'sticky', top: 0,
-  };
-  const tdStyle = {
-    fontFamily: 'var(--font-mono)', fontSize: '0.78rem', color: 'var(--text-primary)',
-    padding: '0.4rem 0.6rem', borderBottom: '1px solid var(--border)',
-  };
-  const tdDimStyle = { ...tdStyle, color: 'var(--text-dim)', fontSize: '0.72rem' };
-
-  const subtabs = [
-    { id: 'logins',        label: `Logins (${logins.length})`               },
-    { id: 'shareAccesses', label: `Share Accesses (${shareAccesses.length})` },
-  ];
 
   return (
-    <div>
-      {/* Sub-tab switcher */}
-      <div style={{ display: 'flex', gap: '0.25rem', borderBottom: '1px solid var(--border)', marginBottom: '0.75rem' }}>
-        {subtabs.map(s => {
-          const active = s.id === subtab;
-          return (
-            <button key={s.id} type="button" onClick={() => setSubtab(s.id)} style={{
-              padding: '0.4rem 0.75rem', cursor: 'pointer', background: 'transparent', border: 'none',
-              borderBottom: '2px solid ' + (active ? 'var(--accent)' : 'transparent'),
-              color: active ? 'var(--text-accent)' : 'var(--text-dim)',
-              fontFamily: 'var(--font-mono)', fontSize: '0.75rem',
-              transition: 'color 0.12s',
-            }}>
-              {s.label}
-            </button>
-          );
-        })}
+    <>
+      <div className="ck-bar2">
+        <span className="ck-seg" role="group" aria-label="Which log">
+          <button type="button" aria-pressed={which === 'logins'} onClick={() => setWhich('logins')}>
+            Sign-ins <span style={{ color: 'var(--text-dim)' }}>{logins.length}</span>
+          </button>
+          <button type="button" aria-pressed={which === 'share'} onClick={() => setWhich('share')}>
+            Share link visits <span style={{ color: 'var(--text-dim)' }}>{shareAccesses.length}</span>
+          </button>
+        </span>
       </div>
 
       {loading ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading…</div>
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : which === 'logins' ? (
+        logins.length === 0 ? <div className="ck-quiet">No sign-ins yet.</div> : (
+          <>
+            <div className="ck-log hd"><span>User</span><span>When</span><span className="ip">Address</span></div>
+            {logins.map((e, i) => (
+              <div className="ck-log" key={i}>
+                <span className="who">{e.username}</span><span className="when">{when(e.at)}</span><span className="ip">{e.ip || ''}</span>
+              </div>
+            ))}
+          </>
+        )
       ) : (
-        <div style={{ border: '1px solid var(--border)', borderRadius: '2px', overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: '11.5rem' }}>
-          {subtab === 'logins' && (
-            logins.length === 0 ? (
-              <div style={{ padding: '1rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>No logins recorded yet.</div>
-            ) : (
-              <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: '15rem' }}>
-                <thead>
-                  <tr>
-                    <th style={thStyle}>Username</th>
-                    <th style={thStyle}>Date / Time</th>
-                    <th style={thStyle}>IP Address</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logins.map((e, i) => (
-                    <tr key={i} style={{ background: i % 2 === 0 ? 'var(--bg-surface)' : 'var(--bg-raised)' }}>
-                      <td style={tdStyle}>{e.username}</td>
-                      <td style={tdDimStyle}>{fmtMyDate(e.at)}</td>
-                      <td style={tdDimStyle}>{e.ip || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )
-          )}
-
-          {subtab === 'shareAccesses' && (
-            shareAccesses.length === 0 ? (
-              <div style={{ padding: '1rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>No share-link accesses recorded yet.</div>
-            ) : (
-              <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: '25rem' }}>
-                <thead>
-                  <tr>
-                    <th style={thStyle}>Shared By</th>
-                    <th style={thStyle}>Character</th>
-                    <th style={thStyle}>Date / Time</th>
-                    <th style={thStyle}>IP Address</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shareAccesses.map((e, i) => (
-                    <tr key={i} style={{ background: i % 2 === 0 ? 'var(--bg-surface)' : 'var(--bg-raised)' }}>
-                      <td style={tdStyle}>{e.sharedBy}</td>
-                      <td style={tdStyle}>{e.character}</td>
-                      <td style={tdDimStyle}>{fmtMyDate(e.at)}</td>
-                      <td style={tdDimStyle}>{e.ip || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )
-          )}
-        </div>
-        </div>
+        shareAccesses.length === 0 ? <div className="ck-quiet">No share link visits yet.</div> : (
+          <>
+            <div className="ck-log four hd"><span>Shared by</span><span>Character</span><span>When</span><span className="ip">Address</span></div>
+            {shareAccesses.map((e, i) => (
+              <div className="ck-log four" key={i}>
+                <span className="who">{e.sharedBy}</span><span className="who">{e.character}</span>
+                <span className="when">{when(e.at)}</span><span className="ip">{e.ip || ''}</span>
+              </div>
+            ))}
+          </>
+        )
       )}
-    </div>
+    </>
   );
 }
 
 // ── Shell ──────────────────────────────────────────────────────────────────
-function AdminModal({ currentUser, onClose }) {
+function AdminModal({ currentUser, onClose, showNote, withUndo }) {
   const [tab,      setTab]      = useState('settings');
-  const [error,    setError]    = useState('');
   const [settings, setSettings] = useState({ theme: 'tavern', allowExternalLinks: false, allowAttachments: false, allowUserListForTransfer: false });
 
-  // Settings load lives in the shell because both the Settings tab and any
-  // future tab might want to read app-level config. Tab components receive
-  // settings via props rather than each fetching them independently.
+  // Settings load lives in the shell so the tab can switch away and back
+  // without a reload.
   useEffect(() => {
     api.getSettings().then(s => { if (s && !s.error) setSettings(s); }).catch(() => {});
   }, []);
 
+  const onError = (msg) => showNote(msg);
+
   return (
-    <Modal
-      title="Admin Panel"
-      subtitle="Settings"
-      onClose={onClose}
-      hideCancel
-      footer={<button className="btn-ghost" onClick={onClose}>Close</button>}
-    >
-      <AdminTabs active={tab} onChange={setTab} />
-
-      {error && (
-        <div style={{ color: 'var(--red)', fontSize: '0.85rem', marginBottom: '0.75rem' }}>{error}</div>
-      )}
-
-      {tab === 'settings' && (
-        <AdminSettingsTab settings={settings} setSettings={setSettings} setError={setError} />
-      )}
-      {tab === 'users' && (
-        <AdminUsersTab currentUser={currentUser} setError={setError} />
-      )}
-      {tab === 'sheets' && (
-        <AdminSheetsTab setError={setError} />
-      )}
-      {tab === 'logs' && (
-        <AdminLogsTab />
-      )}
-    </Modal>
+    <Dialog title="Admin" size="lg" onClose={onClose} header={<AdminTabs active={tab} onChange={setTab} />}>
+      <div className="ck-fadein" key={tab}>
+        {tab === 'settings' && <AdminSettingsTab settings={settings} setSettings={setSettings} onError={onError} />}
+        {tab === 'users'    && <AdminUsersTab currentUser={currentUser} onError={onError} showNote={showNote} withUndo={withUndo} />}
+        {tab === 'sheets'   && <AdminSheetsTab onError={onError} showNote={showNote} />}
+        {tab === 'logs'     && <AdminLogsTab />}
+      </div>
+    </Dialog>
   );
 }
 
-function CampaignsModal({ onClose, onStatusChange }) {
+// ─── Campaigns (GM) ───────────────────────────────────────────────────────────
+// Rows in the list style: join code as a copy button, world under the name.
+// ⋯ menu: Change world (inline world picker on the row), Archive / Restore
+// (instant, with Undo), Delete campaign (inline confirm — the characters in it
+// leave the campaign, which Undo can't cleanly put back).
+//
+// onCampaigns(list) hands every change back to the character list so its
+// campaign groups follow without a reload.
+function CampaignsModal({ onClose, onCampaigns, showNote }) {
   const [campaigns, setCampaigns] = useState([]);
   const [sheets,    setSheets]    = useState([]);
-  const [worlds,    setWorlds]    = useState([]);   // the GM's own worlds, for the link selector (§4.7)
+  const [worlds,    setWorlds]    = useState([]);   // the GM's own worlds, for the link picker (§4.7)
   const [loading,   setLoading]   = useState(true);
-  const [creating,  setCreating]  = useState(false);
-  const [newName,   setNewName]   = useState('');
-  const [newSheet,  setNewSheet]  = useState('');
-  const [newWorld,  setNewWorld]  = useState('');   // '' = None (standalone)
+  const [adding,    setAdding]    = useState(false);
+  const [nc,        setNc]        = useState({ name: '', sheet: '', world: '' });
+  const [rowMode,   setRowMode]   = useState(null);  // { id, mode: 'world' | 'delete' }
   const [showArchived, setShowArchived] = useState(false);
+  const loaded = useRef(false);
 
   useEffect(() => {
-    Promise.all([
-      fetch('/api/campaigns', { credentials: 'include' }).then(r => r.json()),
-      fetch('/api/sheets',    { credentials: 'include' }).then(r => r.json()),
-      api.getWorlds().catch(() => []),
-    ]).then(([camps, sh, wl]) => {
-      setCampaigns(camps);
-      const enabled = sh.filter(s => s.enabled !== false);
+    Promise.all([api.getCampaigns(), api.getSheets(), api.getWorlds().catch(() => [])]).then(([camps, sh, wl]) => {
+      setCampaigns(Array.isArray(camps) ? camps : []);
+      const enabled = (Array.isArray(sh) ? sh : []).filter(s => s.enabled !== false);
       setSheets(enabled);
-      // Only worlds this GM OWNS can be linked to a campaign (the server validates
-      // same-GM ownership). Since §4.8, getWorlds() also returns member worlds
-      // (role !== 'owner'), so filter those out of the link selector.
+      // Only worlds this GM OWNS can be linked (the server checks same-GM
+      // ownership). getWorlds() also returns member worlds, so filter those out.
       setWorlds(Array.isArray(wl) ? wl.filter(w => !w.role || w.role === 'owner') : []);
-      if (enabled.length === 1) setNewSheet(enabled[0].sheetId);
+      if (enabled.length === 1) setNc(n => ({ ...n, sheet: enabled[0].sheetId }));
       setLoading(false);
-    }).catch(() => setLoading(false));
+      loaded.current = true;
+    });
   }, []);
+
+  // Keep the character list's campaign groups in step.
+  useEffect(() => { if (loaded.current) onCampaigns?.(campaigns); }, [campaigns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const worldName = (id) => worlds.find(w => w.id === id)?.name || null;
 
-  const handleCreate = async () => {
-    if (!newName.trim()) return;
-    const sheet = sheets.find(s => s.sheetId === newSheet);
-    const campaign = await api.createCampaign({
-      name: newName.trim(),
-      sheetId: sheet?.sheetId || null,
-      sheetName: sheet?.name || null,
-      worldId: newWorld || null,
-    });
-    if (campaign && campaign.id) {
-      setCampaigns(prev => [...prev, campaign]);
-      setNewName('');
-      setNewWorld('');
-      setCreating(false);
+  const cancelAdd = () => { setAdding(false); setNc(n => ({ name: '', sheet: sheets.length === 1 ? n.sheet : '', world: '' })); };
+  const create = async () => {
+    const name = nc.name.trim();
+    if (!name) return;
+    const sheet = sheets.find(s => s.sheetId === nc.sheet);
+    const campaign = await api.createCampaign({ name, sheetId: sheet?.sheetId || null, sheetName: sheet?.name || null, worldId: nc.world || null });
+    if (campaign?.id) {
+      setCampaigns(prev => [campaign, ...prev]);
+      cancelAdd();
+      showNote(`Created ${campaign.name}. Players join with ${campaign.joinCode}.`);
+    } else showNote(campaign?.error || "Couldn't create the campaign. Try again.");
+  };
+
+  // Link/unlink one of the GM's worlds. The world's access list is untouched.
+  const setWorld = async (c, worldId) => {
+    const updated = await api.updateCampaign(c.id, { worldId: worldId || null });
+    if (updated?.id) {
+      setCampaigns(prev => prev.map(x => (x.id === c.id ? updated : x)));
+      showNote(worldId ? `Linked to ${worldName(worldId)}` : 'Not linked to a world');
+    } else showNote(updated?.error || "Couldn't change the world. Try again.");
+  };
+
+  const setStatus = async (c, status) => {
+    const res = await api.setCampaignStatus(c.id, status);
+    if (!res?.status) { showNote(res?.error || "Couldn't change the campaign. Try again."); return false; }
+    setCampaigns(prev => prev.map(x => (x.id === c.id ? { ...x, status } : x)));
+    return true;
+  };
+  const archive = async (c) => {
+    const to = c.status === 'archived' ? 'active' : 'archived';
+    if (await setStatus(c, to)) {
+      showNote(to === 'archived' ? `Archived ${c.name}` : `Restored ${c.name}`, () => setStatus(c, c.status || 'active'));
     }
   };
 
-  // Link/unlink an existing campaign to one of the GM's worlds. Server validates
-  // same-GM ownership; the world's access ledger is untouched (access persists).
-  const handleSetWorld = async (id, worldId) => {
-    const updated = await api.updateCampaign(id, { worldId: worldId || null });
-    if (updated && updated.id) {
-      setCampaigns(prev => prev.map(c => (c.id === id ? updated : c)));
-    }
+  const remove = async (c) => {
+    setRowMode(null);
+    const res = await api.deleteCampaign(c.id);
+    if (res?.ok) { setCampaigns(prev => prev.filter(x => x.id !== c.id)); showNote(`Deleted ${c.name}`); }
+    else showNote(res?.error || "Couldn't delete the campaign. Try again.");
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Delete this campaign?')) return;
-    await fetch(`/api/campaigns/${id}`, { method: 'DELETE', credentials: 'include' });
-    setCampaigns(prev => prev.filter(c => c.id !== id));
-  };
-
-  const handleArchive = async (id, status) => {
-    const res = await api.setCampaignStatus(id, status);
-    if (res && res.status) {
-      setCampaigns(prev => prev.map(c => (c.id === id ? { ...c, status } : c)));
-      onStatusChange?.(id, status);   // keep the roster grouping in sync
-    }
+  const copyCode = (code) => {
+    navigator.clipboard?.writeText(code).then(() => showNote(`Copied ${code}`), () => {});
   };
 
   const active   = campaigns.filter(c => c.status !== 'archived');
   const archived = campaigns.filter(c => c.status === 'archived');
 
-  const renderRow = (c) => (
-    <div key={c.id} style={{
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      padding: '0.6rem 0.75rem',
-      border: '1px solid var(--border)',
-      borderRadius: '2px',
-      background: 'var(--bg-raised)',
-    }}>
-      <div style={{ opacity: c.status === 'archived' ? 0.55 : 1 }}>
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem', color: 'var(--text-primary)' }}>{c.name}</div>
-        {(c.sheetName || c.status === 'archived') && (
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', marginTop: '0.15rem' }}>
-            {c.sheetName}
-            {c.status === 'archived' && (
-              <span style={{ letterSpacing: '0.1em', textTransform: 'uppercase' }}>{c.sheetName ? ' · ' : ''}Archived</span>
-            )}
+  const renderRow = (c) => {
+    const open = rowMode?.id === c.id;
+    const isArch = c.status === 'archived';
+    const world = worldName(c.worldId);
+    return (
+      <div key={c.id} className={'ck-row plain' + (open ? ' open' : '') + (isArch ? ' off' : '')}>
+        <div className="ck-pic" style={{ color: 'var(--text-secondary)' }}><SwordsIcon size={18} /></div>
+        <div style={{ minWidth: 0 }}>
+          <div className="ck-name body">{c.name}</div>
+          <div className="ck-meta">
+            <span><span className="t">{c.sheetName || 'Any system'}</span></span>
+            {world && <span className="ck-world"><GlobeIcon size={13} /><span className="t">{world}</span></span>}
           </div>
-        )}
-        {worlds.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.35rem' }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>World</span>
-            <select value={c.worldId || ''} onChange={e => handleSetWorld(c.id, e.target.value)}
-              style={{ ...inputStyle, width: 'auto', padding: '0.2rem 0.4rem', fontSize: '0.75rem' }}
-              aria-label={`World for ${c.name}`}>
-              <option value="">— None —</option>
-              {worlds.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </select>
-          </div>
-        )}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-        <div style={{ textAlign: 'right', opacity: c.status === 'archived' ? 0.55 : 1 }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', letterSpacing: '0.05em' }}>Join Code</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.9rem', color: 'var(--accent)', letterSpacing: '0.15em', fontWeight: 700 }}>{c.joinCode}</div>
         </div>
-        <ActionMenu items={[
-          { label: c.status === 'archived' ? 'Restore' : 'Archive',
-            onClick: () => handleArchive(c.id, c.status === 'archived' ? 'active' : 'archived') },
-          { label: 'Delete', danger: true, onClick: () => handleDelete(c.id) },
-        ]} />
+        <div className="ck-right">
+          {c.joinCode && (
+            <button type="button" className="ck-code" onClick={() => copyCode(c.joinCode)} title="Copy join code" aria-label={`Copy join code ${c.joinCode}`}>
+              {c.joinCode}<CopyIcon size={14} />
+            </button>
+          )}
+          <ActionMenu ariaLabel={`Actions for ${c.name}`} items={[
+            !isArch && worlds.length > 0 && { label: 'Change world', icon: GlobeIcon, onClick: () => setRowMode({ id: c.id, mode: 'world' }) },
+            { label: isArch ? 'Restore' : 'Archive', icon: isArch ? RefreshIcon : BoxIcon, onClick: () => archive(c) },
+            { divider: true },
+            { label: 'Delete campaign', icon: TrashIcon, danger: true, onClick: () => setRowMode({ id: c.id, mode: 'delete' }) },
+          ]} />
+        </div>
+        {open && rowMode.mode === 'world' && (
+          <div className="ck-inline" onKeyDown={escCancels(() => setRowMode(null))}>
+            <span>World</span>
+            <span className="ck-checks" role="radiogroup" aria-label={`World for ${c.name}`}>
+              {[{ id: '', name: 'None' }, ...worlds].map(w => (
+                <button key={w.id || 'none'} type="button" className="ck-check" role="radio" aria-checked={(c.worldId || '') === w.id}
+                  onClick={() => setWorld(c, w.id)}>
+                  <CheckIcon size={14} />{w.name}
+                </button>
+              ))}
+            </span>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="ck-ghost" onClick={() => setRowMode(null)}>Done</button>
+          </div>
+        )}
+        {open && rowMode.mode === 'delete' && (
+          <div className="ck-inline" onKeyDown={escCancels(() => setRowMode(null))}>
+            <span style={{ flex: '1 1 240px' }}>Delete {c.name}? Characters in it leave the campaign. Their sheets stay.</span>
+            <button type="button" className="ck-ghost" autoFocus onClick={() => setRowMode(null)}>Cancel</button>
+            <button type="button" className="ck-danger-fill" onClick={() => remove(c)}>Delete campaign</button>
+          </div>
+        )}
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
-    <Modal
-      title="Campaigns"
-      subtitle="GM Panel"
-      onClose={onClose}
-      hideCancel={creating}
-      footer={creating ? null : (
-        <button className="btn-primary" onClick={() => setCreating(true)}>+ Create Campaign</button>
-      )}
-    >
-      {loading && <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>Loading…</div>}
-
-      {!loading && campaigns.length === 0 && !creating && (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem', textAlign: 'center', padding: '1rem 0' }}>
-          No campaigns yet.
-        </div>
-      )}
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginBottom: creating ? '1rem' : 0 }}>
-        {active.map(renderRow)}
-
-        {archived.length > 0 && (
-          <div style={{ marginTop: active.length ? '0.5rem' : 0 }}>
-            <button type="button" onClick={() => setShowArchived(v => !v)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: '0.4rem', width: '100%',
-                background: 'transparent', border: 'none', cursor: 'pointer', padding: '0.4rem 0',
-                fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)',
-                letterSpacing: '0.1em', textTransform: 'uppercase',
-              }}>
-              <span style={{ fontSize: '0.8em' }}>{showArchived ? '▾' : '▸'}</span>
-              Archived Campaigns ({archived.length})
-            </button>
-            {showArchived && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.4rem' }}>
-                {archived.map(renderRow)}
-              </div>
-            )}
-          </div>
-        )}
+    <Dialog title="Campaigns" size="md" onClose={onClose}>
+      <div className="ck-bar2">
+        <span style={{ flex: 1 }} />
+        {!adding && <button type="button" className="ck-primary" onClick={() => { setAdding(true); setRowMode(null); }}><PlusIcon size={15} />New campaign</button>}
       </div>
 
-      {creating && (
-        <div style={{ border: '1px solid var(--border)', borderRadius: '2px', padding: '1rem', background: 'var(--bg-raised)' }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '0.75rem' }}>New Campaign</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            <div>
-              <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.25rem' }}>Campaign Name</label>
-              <input type="text" value={newName} onChange={e => setNewName(e.target.value)}
-                placeholder="e.g. The Shattered Throne" style={inputStyle}
-                onKeyDown={e => e.key === 'Enter' && handleCreate()} autoFocus />
+      {adding && (
+        <div className="ck-form" onKeyDown={escCancels(cancelAdd)}>
+          <label className="ck-field">
+            <input value={nc.name} onChange={e => setNc(n => ({ ...n, name: e.target.value }))} onKeyDown={e => e.key === 'Enter' && create()}
+              placeholder="Campaign name" aria-label="Campaign name" autoComplete="off" autoFocus />
+          </label>
+          {sheets.length > 1 && (
+            <label className="ck-field">
+              <select value={nc.sheet} onChange={e => setNc(n => ({ ...n, sheet: e.target.value }))} aria-label="System">
+                <option value="">Any system</option>
+                {sheets.map(s => <option key={s.sheetId} value={s.sheetId}>{s.name}</option>)}
+              </select>
+            </label>
+          )}
+          {worlds.length > 0 && (
+            <div className="ck-checks" role="radiogroup" aria-label="World">
+              <span className="cap">World <Info tip="Players who join a world's campaign can read that world" /></span>
+              {[{ id: '', name: 'None' }, ...worlds].map(w => (
+                <button key={w.id || 'none'} type="button" className="ck-check" role="radio" aria-checked={nc.world === w.id}
+                  onClick={() => setNc(n => ({ ...n, world: w.id }))}>
+                  <CheckIcon size={14} />{w.name}
+                </button>
+              ))}
             </div>
-            {sheets.length > 1 && (
-              <div>
-                <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.25rem' }}>Game System</label>
-                <select value={newSheet} onChange={e => setNewSheet(e.target.value)} style={inputStyle}>
-                  <option value="">— Any system —</option>
-                  {sheets.map(s => <option key={s.sheetId} value={s.sheetId}>{s.name}</option>)}
-                </select>
-              </div>
-            )}
-            {worlds.length > 0 && (
-              <div>
-                <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.25rem' }}>World (optional)</label>
-                <select value={newWorld} onChange={e => setNewWorld(e.target.value)} style={inputStyle}>
-                  <option value="">— None (standalone) —</option>
-                  {worlds.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-                </select>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', marginTop: '0.3rem', lineHeight: 1.4 }}>
-                  Players who join a world-linked campaign get read access to that world's members list. (Opening the world for players comes later.)
-                </div>
-              </div>
-            )}
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button className="btn-primary" onClick={handleCreate} disabled={!newName.trim()}>Create</button>
-              <button className="btn-ghost" onClick={() => { setCreating(false); setNewName(''); }}>Cancel</button>
-            </div>
+          )}
+          <div className="ck-checks">
+            <span style={{ flex: 1 }} />
+            <button type="button" className="ck-ghost" onClick={cancelAdd}>Cancel</button>
+            <button type="button" className="ck-primary" onClick={create} disabled={!nc.name.trim()}>Create campaign</button>
           </div>
         </div>
       )}
-    </Modal>
+
+      {loading ? (
+        <div className="ck-rows">{[0, 1].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : (
+        <>
+          <div className="ck-rows">
+            {active.map(renderRow)}
+            {active.length === 0 && !adding && <div className="ck-quiet">No campaigns yet. Make one, then give players its join code.</div>}
+          </div>
+          {archived.length > 0 && (
+            <>
+              <div className="ck-group-h" style={{ paddingTop: '1rem' }}>
+                <button type="button" className="ck-disclose" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>
+                  <ChevronDownIcon size={16} className="ck-chev" />Archived <span className="n">{archived.length}</span>
+                </button>
+              </div>
+              {showArchived && <div className="ck-rows">{archived.map(renderRow)}</div>}
+            </>
+          )}
+        </>
+      )}
+    </Dialog>
   );
 }
 
-// ─── Add to Campaign Modal ────────────────────────────────────────────────────
-function AddCampaignModal({ character, onJoin, onCancel }) {
+// ─── Add to a campaign ────────────────────────────────────────────────────────
+function AddCampaignModal({ character, onJoin, onCancel, showNote }) {
   const [code,  setCode]  = useState('');
   const [error, setError] = useState('');
   const [busy,  setBusy]  = useState(false);
@@ -1893,40 +1442,38 @@ function AddCampaignModal({ character, onJoin, onCancel }) {
     setBusy(true); setError('');
     const res = await api.joinCampaign(character.id, trimmed);
     setBusy(false);
-    if (res && res.campaignId) {
+    if (res?.campaignId) {
       onJoin(character.id, res.campaignId, res.campaignName);
+      showNote(`${character.name || 'Character'} joined ${res.campaignName || 'the campaign'}`);
     } else {
-      setError(res?.error || 'Could not join — check the code and try again.');
+      setError(res?.error || 'No campaign has that code. Check it with your GM.');
     }
   };
 
   return (
-    <Modal title="Add to Campaign" subtitle={character.name || 'Character'} onClose={onCancel} footer={
-      <button className="btn-primary" onClick={submit} disabled={!code.trim() || busy}
-        style={{ opacity: code.trim() && !busy ? 1 : 0.4 }}>
-        {busy ? 'Joining…' : 'Join Campaign'}
-      </button>
-    }>
-      <label style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', display: 'block', marginBottom: '0.3rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-        Invite Code
+    <Dialog title="Add to a campaign" sub={character.name} onClose={onCancel}
+      footer={<button type="button" className="ck-primary" onClick={submit} disabled={!code.trim() || busy}>{busy ? 'Joining…' : 'Join'}</button>}>
+      <label className="ck-lbl" htmlFor="join-code">Join code from your GM</label>
+      <label className="ck-field code">
+        <input id="join-code" value={code} maxLength={12} autoComplete="off" spellCheck={false} autoFocus placeholder="JQ2YER"
+          onChange={e => { setCode(e.target.value.toUpperCase()); setError(''); }}
+          onKeyDown={e => e.key === 'Enter' && submit()}
+          aria-invalid={!!error} aria-describedby={error ? 'join-err' : undefined} />
       </label>
-      <input type="text" value={code}
-        onChange={e => { setCode(e.target.value); setError(''); }}
-        onKeyDown={e => e.key === 'Enter' && submit()}
-        placeholder="e.g. JQ2YER" style={inputStyle} autoFocus />
-      {error && <div style={{ color: 'var(--red)', fontSize: '0.8rem', marginTop: '0.5rem' }}>{error}</div>}
-    </Modal>
+      {error && <div className="ck-err" id="join-err" role="alert">{error}</div>}
+    </Dialog>
   );
 }
 
-// ─── Status Modal ─────────────────────────────────────────────────────────────
-// Single entry point for taking a character off-roster (or re-classifying one
-function TransferOwnershipModal({ character, onTransfer, onCancel }) {
+// ─── Assign ownership ─────────────────────────────────────────────────────────
+// Pick a person; the button names them. The warning sits right above it.
+function TransferOwnershipModal({ character, onTransfer, onCancel, showNote }) {
   const [users,      setUsers]      = useState([]);
   const [loading,    setLoading]    = useState(true);
   const [selected,   setSelected]   = useState('');
+  const [filter,     setFilter]     = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error,      setError]      = useState('');
+  const name = character.name || 'this character';
 
   useEffect(() => {
     api.getAssignableUsers().then(u => {
@@ -1935,146 +1482,80 @@ function TransferOwnershipModal({ character, onTransfer, onCancel }) {
     });
   }, []);
 
-  const handleConfirm = async () => {
-    if (!selected) return;
+  const needle = filter.trim().toLowerCase();
+  const list = users.filter(u => !needle || u.username.toLowerCase().includes(needle));
+
+  const give = async () => {
+    if (!selected || submitting) return;
     setSubmitting(true);
-    setError('');
     const res = await api.transferCharacter(character.id, selected);
     setSubmitting(false);
-    if (res?.error) { setError(res.error); return; }
+    if (res?.error) { showNote(res.error); return; }
     onTransfer(character.id);
+    showNote(`${name} now belongs to ${selected}`);
   };
 
   return (
-    <Modal
-      title="Assign Ownership"
-      subtitle={character.name || 'Character'}
-      onClose={onCancel}
-      hideCancel
-      footer={
-        <>
-          <button className="btn-ghost" onClick={onCancel} disabled={submitting}>Cancel</button>
-          <button className="btn-primary" onClick={handleConfirm} disabled={!selected || submitting || loading}>
-            {submitting ? 'Transferring…' : 'Transfer'}
-          </button>
-        </>
-      }
-    >
-      <div style={{ paddingBottom: '0.5rem' }}>
-        <p style={{ fontFamily: 'var(--font-body)', fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-          Transfer <strong>{character.name || 'this character'}</strong> to another user. You will lose ownership after the transfer.
-        </p>
-        {error && (
-          <div style={{ color: 'var(--red)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem', marginBottom: '0.75rem' }}>{error}</div>
-        )}
-        {loading ? (
-          <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>Loading users…</div>
-        ) : users.length === 0 ? (
-          <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>No eligible users available. An admin can enable "Show all users for transfer" in Settings.</div>
-        ) : (
-          <select
-            value={selected}
-            onChange={e => setSelected(e.target.value)}
-            style={{ ...inputStyle, width: '100%' }}
-          >
-            <option value="">Select a user…</option>
-            {users.map(u => (
-              <option key={u.username} value={u.username}>
-                {u.username}{u.admin ? ' (admin)' : ''}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-    </Modal>
+    <Dialog title="Give to someone else" sub={character.name} onClose={onCancel}
+      footer={!loading && users.length > 0 && <button type="button" className="ck-primary" onClick={give} disabled={!selected || submitting}>
+        {submitting ? 'Giving…' : selected ? `Give to ${selected}` : 'Give'}
+      </button>}>
+      {users.length > 6 && (
+        <label className="ck-field" style={{ margin: '0 .5rem .6rem' }}>
+          <SearchIcon size={15} />
+          <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a person" aria-label="Find a person" />
+        </label>
+      )}
+      {loading ? (
+        <div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div>
+      ) : users.length === 0 ? (
+        <div className="ck-quiet">No one to give to yet. An admin can turn on Hand characters to anyone.</div>
+      ) : (
+        <div className="ck-picks" role="radiogroup" aria-label="New owner">
+          {list.map(u => (
+            <button key={u.username} type="button" className="ck-pick" role="radio" aria-checked={selected === u.username} onClick={() => setSelected(u.username)}>
+              <span className="ic letter">{u.username[0]?.toUpperCase()}</span>
+              <span><span className="t">{u.username}</span>{u.admin && <span className="d">Admin</span>}</span>
+              <span className="tick"><CheckIcon size={18} /></span>
+            </button>
+          ))}
+          {list.length === 0 && <div className="ck-quiet">No one matches “{filter.trim()}”.</div>}
+        </div>
+      )}
+      {users.length > 0 && <div className="ck-warn"><WarnIcon size={16} /><span>You won't be able to open {name} after this.</span></div>}
+    </Dialog>
   );
 }
 
-// that already is). Mirrors the planned Export modal pattern: one menu item
-// in the dropdown, one modal here that picks the flavor.
-//
-// The options deliberately omit "Active" — restoring is handled by the
-// dedicated Restore menu item so the common case stays one click. The modal
-// is for the off-roster choices only.
+// ─── Status ───────────────────────────────────────────────────────────────────
+// Single entry point for taking a character off the roster (or re-classifying
+// one that already is). Tapping a status applies it at once; the list shows a
+// note with Undo, so there's no confirm button.
+const STATUS_OPTIONS = [
+  { value: 'active',   label: 'Active',   desc: 'On the roster, currently playable', Icon: PlayIcon   },
+  { value: 'inactive', label: 'Inactive', desc: 'On hold, no specific ending',       Icon: PauseIcon  },
+  { value: 'deceased', label: 'Deceased', desc: 'Died in play',                      Icon: SkullIcon  },
+  { value: 'retired',  label: 'Retired',  desc: 'Lived to retire',                   Icon: SunsetIcon },
+  { value: 'shelved',  label: 'Shelved',  desc: 'Created but never played',          Icon: BoxIcon    },
+];
+
 function StatusModal({ character, onSelect, onCancel }) {
-  const options = [
-    { value: 'active',   label: 'Active',   desc: 'On the roster, currently playable', Icon: PlayIcon   },
-    { value: 'inactive', label: 'Inactive', desc: 'On hold, no specific ending',       Icon: PauseIcon  },
-    { value: 'deceased', label: 'Deceased', desc: 'Died in play',                      Icon: SkullIcon  },
-    { value: 'retired',  label: 'Retired',  desc: 'Lived to retire',                   Icon: SunsetIcon },
-    { value: 'shelved',  label: 'Shelved',  desc: 'Created but never played',          Icon: BoxIcon    },
-  ];
-
-  // Title shifts with intent: from active it's "Archive", from any off-roster
-  // status it's "Change Status" — same modal, accurate framing either way.
-  const active = !character.status || character.status === 'active';
-  const title  = active ? 'Archive Character' : 'Change Status';
-
+  // 'archived' is the old name for inactive.
+  const current = !character.status ? 'active' : character.status === 'archived' ? 'inactive' : character.status;
   return (
-    <Modal title={title} subtitle={character.name || 'Character'} onClose={onCancel}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-        {options.map(opt => {
-          const isCurrent =
-            character.status === opt.value ||
-            (opt.value === 'inactive' && character.status === 'archived');
-          const Glyph = opt.Icon;
-          return (
-            <div
-              key={opt.value}
-              onClick={() => !isCurrent && onSelect(opt.value)}
-              style={{
-                padding: '0.75rem 0.9rem',
-                border: '1px solid var(--border)',
-                borderRadius: '2px',
-                background: 'var(--bg-raised)',
-                cursor: isCurrent ? 'default' : 'pointer',
-                opacity: isCurrent ? 0.45 : 1,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.75rem',
-              }}
-              onMouseEnter={e => { if (!isCurrent) e.currentTarget.style.borderColor = 'var(--border-bright)'; }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; }}
-            >
-              <span style={{ color: 'var(--text-dim)', display: 'inline-flex' }}>
-                <Glyph size={20} />
-              </span>
-              <div style={{ flex: 1 }}>
-                <div style={{
-                  fontFamily: 'var(--font-body)',
-                  fontSize: '0.95rem',
-                  color: 'var(--text-primary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                }}>
-                  {opt.label}
-                  {isCurrent && (
-                    <span style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: '0.6rem',
-                      color: 'var(--text-dim)',
-                      letterSpacing: '0.1em',
-                      textTransform: 'uppercase',
-                    }}>
-                      current
-                    </span>
-                  )}
-                </div>
-                <div style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '0.7rem',
-                  color: 'var(--text-dim)',
-                  marginTop: '0.15rem',
-                }}>
-                  {opt.desc}
-                </div>
-              </div>
-            </div>
-          );
-        })}
+    <Dialog title={current === 'active' ? 'Archive' : 'Change status'} sub={character.name} onClose={onCancel}>
+      <div className="ck-picks" role="radiogroup" aria-label="Status">
+        {STATUS_OPTIONS.map(({ value, label, desc, Icon }) => (
+          <button key={value} type="button" className="ck-pick" role="radio" aria-checked={current === value}
+            aria-current={current === value ? 'true' : undefined}
+            onClick={() => current !== value && onSelect(value)}>
+            <span className="ic"><Icon size={18} /></span>
+            <span><span className="t">{label}</span><span className="d">{desc}</span></span>
+            <span className="tick"><CheckIcon size={18} /></span>
+          </button>
+        ))}
       </div>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -2109,7 +1590,10 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
   const [showCampaigns, setShowCampaigns] = useState(false);
   const [showAdmin,     setShowAdmin]     = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
-  const [renamingChar,  setRenamingChar]  = useState(null); // character object being renamed
+  const [renamingId,    setRenamingId]    = useState(null); // row showing the inline rename field
+  const [copiedCode,    setCopiedCode]    = useState(null); // join code just copied (shows a tick)
+  const [scrolled,      setScrolled]      = useState(false);
+  const [note,          setNote]          = useState(null); // { key, text, undo? } — the bottom pill
   const [creating,      setCreating]      = useState(false);
   const [showArchived,  setShowArchived]  = useState(
     () => sessionStorage.getItem('ck-showArchived') === 'true'
@@ -2244,11 +1728,21 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
     onNew(id);
   };
 
-  const handleRenameConfirm = (oldId, newId, newName) => {
-    setChars(prev => prev.map(c =>
-      c.id === oldId ? { ...c, id: newId, name: newName } : c
-    ));
-    setRenamingChar(null);
+  // Inline rename: show the new name at once, then swap in the server's new id
+  // (rename changes it). On failure, put the old name back and say so.
+  const commitRename = async (c, value) => {
+    setRenamingId(null);
+    const name = value.trim();
+    if (!name || name === c.name) return;
+    const oldName = c.name;
+    setChars(prev => prev.map(x => (x.id === c.id ? { ...x, name } : x)));
+    const res = await api.renameCharacter(c.id, name).catch(() => null);
+    if (res && !res.error && res.id) {
+      setChars(prev => prev.map(x => (x.id === c.id ? { ...x, id: res.id, name: res.name } : x)));
+    } else {
+      setChars(prev => prev.map(x => (x.id === c.id ? { ...x, name: oldName } : x)));
+      showNote(`Couldn't rename ${oldName || 'the character'}. Try again.`);
+    }
   };
 
   const [exporting, setExporting] = useState(null); // { char, name }
@@ -2262,7 +1756,7 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
       api.getCharacter(c.id),
       api.getRolls(c.id).catch(() => []),
     ]);
-    if (!full || full.error) { window.alert('Could not load that character to export.'); return; }
+    if (!full || full.error) { showNote("Couldn't load that character to export."); return; }
     setExporting({ char: full, name: c.name || 'character', rolls: Array.isArray(rolls) ? rolls : [] });
   };
   
@@ -2297,11 +1791,18 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
   //   setImgExport({ char: full, name: c.name || 'character', mode });
   // };
 
-  const handleDelete = async (e, id) => {
-    e.stopPropagation();
-    if (!window.confirm('Delete this character?')) return;
-    await api.deleteCharacter(id);
-    setChars(prev => prev.filter(c => c.id !== id));
+  // Delete with Undo instead of a confirm box: the row goes at once, the note
+  // offers Undo for 5 s, and only then is the DELETE sent.
+  const handleDelete = (c) => {
+    withUndo(`Deleted ${c.name || 'character'}`, {
+      apply:  () => setChars(prev => prev.filter(x => x.id !== c.id)),
+      revert: () => setChars(prev => (prev.some(x => x.id === c.id) ? prev : [...prev, c])),
+      commit: async () => {
+        const res = await api.deleteCharacter(c.id);
+        return !(res && res.error);
+      },
+      failText: `Couldn't delete ${c.name || 'the character'}. It's back in the list.`,
+    });
   };
 
   const handleTransferDone = (id) => {
@@ -2339,27 +1840,92 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
   setChars(prev => prev.map(c => (c.id === id ? { ...c, status } : c)));
   }
 
-  const handleLeaveCampaign = async (c) => {
-    if (!window.confirm(`Remove "${c.name || 'this character'}" from ${c.campaignName || 'its campaign'}?`)) return;
-    mutatingRef.current = true;
-    try {
-      const res = await api.leaveCampaign(c.id);
-      if (res && 'campaignId' in res) {
-        // Read owner from the live prev state, not the stale `c` closure — the
-        // character's owner may have changed (e.g. a transfer) between when this
-        // CharCard was last rendered and when the API response arrived.
-        setChars(prev => {
-          const cur = prev.find(x => x.id === c.id);
-          if (!cur) return prev;
-          return cur.owner === user?.username
-            ? prev.map(x => x.id === c.id ? { ...x, campaignId: null, campaignName: null } : x)
-            : prev.filter(x => x.id !== c.id);
-        });
-      }
-    } finally {
-      mutatingRef.current = false;
-    }
+  // Same Undo pattern. A GM ejecting someone else's character drops it from
+  // their list; an owner's own character just loses its campaign tag.
+  const handleLeaveCampaign = (c) => {
+    const mine = c.owner === user?.username;
+    withUndo(`Removed ${c.name || 'character'} from ${c.campaignName || 'the campaign'}`, {
+      apply: () => setChars(prev => (mine
+        ? prev.map(x => (x.id === c.id ? { ...x, campaignId: null, campaignName: null } : x))
+        : prev.filter(x => x.id !== c.id))),
+      revert: () => setChars(prev => (prev.some(x => x.id === c.id)
+        ? prev.map(x => (x.id === c.id ? { ...x, campaignId: c.campaignId, campaignName: c.campaignName } : x))
+        : [...prev, c])),
+      commit: async () => {
+        const res = await api.leaveCampaign(c.id);
+        return !!(res && 'campaignId' in res);
+      },
+      failText: `Couldn't remove ${c.name || 'the character'} from the campaign.`,
+    });
   };
+
+  // ── Bottom note + Undo plumbing ─────────────────────────────────────────
+  // One pending change at a time: starting a new one commits the old one
+  // straight away. Leaving the page (opening a sheet, closing the tab) also
+  // commits it, so an un-undone delete never silently fails to happen.
+  const pendingRef = useRef(null);   // { commit, timer }
+  const noteKey    = useRef(0);
+
+  const showNote = useCallback((text, undo) => {
+    noteKey.current += 1;
+    setNote({ key: noteKey.current, text, undo });
+  }, []);
+
+  const flushPending = useCallback(() => {
+    const p = pendingRef.current;
+    if (!p) return;
+    pendingRef.current = null;
+    clearTimeout(p.timer);
+    p.commit();
+  }, []);
+
+  const withUndo = (text, { apply, revert, commit, failText }) => {
+    flushPending();
+    apply();
+    mutatingRef.current = true;   // a background roster reload mustn't bring the row back
+    const p = {
+      commit: async () => {
+        let ok = false;
+        try { ok = await commit(); } catch { ok = false; }
+        mutatingRef.current = false;
+        if (!ok) { revert(); showNote(failText); }
+      },
+    };
+    p.timer = setTimeout(() => {
+      if (pendingRef.current === p) { pendingRef.current = null; p.commit(); }
+    }, 5000);
+    pendingRef.current = p;
+    showNote(text, () => {
+      if (pendingRef.current !== p) return;
+      clearTimeout(p.timer);
+      pendingRef.current = null;
+      mutatingRef.current = false;
+      revert();
+      setNote(null);
+    });
+  };
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flushPending);
+    return () => { window.removeEventListener('pagehide', flushPending); flushPending(); };
+  }, [flushPending]);
+
+  // Notes stay up long enough to read (at least 2 s, ~17 characters a second);
+  // an Undo note stays for the full 5 s window.
+  useEffect(() => {
+    if (!note) return;
+    const ms = note.undo ? 5000 : Math.max(2000, (note.text.length / 17) * 1000);
+    const t = setTimeout(() => setNote(n => (n && n.key === note.key ? null : n)), ms);
+    return () => clearTimeout(t);
+  }, [note]);
+
+  // Hairline + blur on the top bar only once the page has scrolled.
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const handleJoinDone = (id, campaignId, campaignName) => {
     setChars(prev => prev.map(c => (c.id === id ? { ...c, campaignId, campaignName } : c)));
@@ -2370,397 +1936,323 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
   // campaign-tagged character falls back to here instead of vanishing.
   // !!! const ownChars = chars.filter(c => !c.campaignId || !shownCampaignIds.has(c.campaignId))
 
-  const CharCard = ({ c, canManage = true, canRemoveCampaign = false, onStatus }) => {
+  // ── One row. Called as a function (not <CharCard/>) so React keeps the same
+  // DOM between renders — a component defined inside this one would be a new
+  // type every render, remounting every row and dropping focus (which broke the
+  // inline rename input the moment anything else re-rendered).
+  const renderCard = (c, { canManage = true, canRemoveCampaign = false, onStatus, inGroup = false } = {}) => {
     // Build the menu per viewer/character. An owner (or admin) gets the full set;
     // a GM/admin viewing a campaign member they don't own gets ONLY the eject
     // action. No items → ActionMenu renders nothing.
     const items = [];
     if (canManage) {
-      items.push({ label: 'Rename', onClick: () => setRenamingChar(c) });
-      items.push({ label: 'Share',  onClick: () => setSharingChar(c) });
-      if (onStatus) {
-        if (isActive(c.status)) {
-          // One entry point — the modal handles the four off-roster choices.
-          items.push({ label: 'Archive…', onClick: () => setArchivingChar(c) });
-        } else {
-          items.push({ label: 'Change Status…', onClick: () => setArchivingChar(c) });
-        }
-      }
+      items.push({ label: 'Rename', icon: PencilIcon, onClick: () => setRenamingId(c.id) });
+      items.push({ label: 'Share',  icon: ShareIcon,  onClick: () => setSharingChar(c) });
       items.push(c.campaignId
-        ? { label: 'Remove from Campaign', onClick: () => handleLeaveCampaign(c) }
-        : { label: 'Add to Campaign',      onClick: () => setJoiningChar(c) });
-      // items.push({ label: 'Export Image (test)', onClick: () => handleExportImage(c, 'single') });
-      // items.push({ label: 'Export Tabs (test)',  onClick: () => handleExportImage(c, 'tabs') });
-      // items.push({ label: 'Export Images (.zip)', onClick: () => handleExportImage(c, 'zip') });
-      // items.push({ label: 'Export Sessions (.md)', onClick: () => handleExportSessions(c) });
-      // items.push({ label: 'Export JSON', onClick: () => handleExport(c) });
-      items.push({ label: 'Export', onClick: () => handleExport(c) });
-      items.push({ label: 'Assign Ownership', onClick: () => setTransferringChar(c) });
-      items.push({ label: 'Delete', danger: true, onClick: (e) => handleDelete(e, c.id) });
+        ? { label: 'Remove from campaign', icon: SwordsIcon, onClick: () => handleLeaveCampaign(c) }
+        : { label: 'Add to campaign',      icon: SwordsIcon, onClick: () => setJoiningChar(c) });
+      if (onStatus) {
+        // One entry point — the modal handles the four off-roster choices.
+        items.push({ label: isActive(c.status) ? 'Archive' : 'Change status', icon: BoxIcon, onClick: () => setArchivingChar(c) });
+      }
+      items.push({ label: 'Export', icon: DownloadIcon, onClick: () => handleExport(c) });
+      items.push({ label: 'Assign ownership', icon: UserIcon, onClick: () => setTransferringChar(c) });
+      items.push({ divider: true });
+      items.push({ label: 'Delete', icon: TrashIcon, danger: true, onClick: () => handleDelete(c) });
     } else if (canRemoveCampaign && c.campaignId) {
-      items.push({ label: 'Remove from Campaign', onClick: () => handleLeaveCampaign(c) });
+      items.push({ label: 'Remove from campaign', icon: SwordsIcon, onClick: () => handleLeaveCampaign(c) });
     }
 
+    const name   = c.name || 'Unnamed Character';
+    const status = statusMeta(c.status);
+    // The Inactive section already says "inactive"; only the other off-roster
+    // states (deceased / retired / shelved) earn a badge.
+    const showStatus = status.Icon && c.status !== 'inactive' && c.status !== 'archived';
+    const Glyph = status.Icon;
+    const renaming = renamingId === c.id;
+
     return (
-      <div className="char-card" key={c.id} onClick={() => onSelect(c.id)} style={{ marginBottom: '0.5rem' }}>
-        <div>
-          <div className="char-name">{c.name || 'Unnamed Character'}</div>
-          <div className="char-meta">
-            <span>{c.sheetName || ''}</span>
-            {c.campaignName && c.owner === user?.username && (
-              <span style={{ color: 'var(--accent)', marginLeft: '0.4rem' }}>· {c.campaignName}</span>
-            )}
+      <div
+        key={c.id}
+        className="ck-row"
+        role="link"
+        tabIndex={0}
+        aria-label={`Open ${name}`}
+        onClick={() => { if (!renaming) onSelect(c.id); }}
+        onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) onSelect(c.id); }}
+      >
+        <div className="ck-pic" aria-hidden="true">
+          {c.portrait
+            ? <img src={c.portrait} alt="" loading="lazy" />
+            : name.trim().charAt(0).toUpperCase()}
+        </div>
+
+        <div style={{ minWidth: 0 }}>
+          <div className="ck-name">
+            {renaming
+              ? <RenameInput initial={c.name || ''} onDone={(v) => commitRename(c, v)} onCancel={() => setRenamingId(null)} />
+              : name}
+          </div>
+          <div className="ck-meta">
+            <span><span className="t">{c.sheetName || ''}</span></span>
             {c.owner && c.owner !== user?.username && (
-              <span style={{ color: 'var(--accent)', marginLeft: '0.4rem' }}>· {c.owner}</span>
+              <span className="owner" title="Owner"><UserIcon size={13} /><span className="t">{c.owner}</span></span>
             )}
-            {(() => {
-              const meta = statusMeta(c.status);
-              if (!meta.Icon) return null;
-              const Glyph = meta.Icon;
-              return (
-                <span
-                  title={meta.label}
-                  aria-label={meta.label}
-                  style={{
-                    display: 'inline-flex',
-                    verticalAlign: 'middle',
-                    marginLeft: '0.4rem',
-                    color: 'var(--text-dim)',
-                  }}
-                >
-                  <Glyph size={13} />
-                </span>
-              );
-            })()}
+            {!inGroup && c.campaignName && c.owner === user?.username && (
+              <span title="Campaign"><SwordsIcon size={13} /><span className="t">{c.campaignName}</span></span>
+            )}
+            {showStatus && <span className="ck-badge"><Glyph size={12} />{status.label}</span>}
           </div>
         </div>
 
-        {/* Right cluster: shared indicator · date · menu — pinned right as a unit,
-            even when it wraps below the name on a narrow screen. */}
-        <div style={{
-          marginLeft: 'auto',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-        }}>
+        <div className="ck-right">
           {c.hasActiveShare && (
-            <span title="Has active share link" aria-label="Shared" style={{ display: 'inline-flex', color: 'var(--accent)' }}>
-              <ShareIcon size={14} />
+            <span title="Shared by link" aria-label="Shared by link" style={{ display: 'inline-flex', marginRight: '0.35rem' }}>
+              <ShareIcon size={15} />
             </span>
           )}
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
-            {c.updatedAt ? new Date(c.updatedAt).toLocaleDateString() : ''}
-          </div>
-          <ActionMenu items={items} />
+          {c.updatedAt && (
+            <span className="ck-date" title={`Updated ${longDate(c.updatedAt)}`}>{shortDate(c.updatedAt)}</span>
+          )}
+          <ActionMenu items={items} ariaLabel={`Actions for ${name}`} />
+          <ChevronRightIcon size={16} />
         </div>
       </div>
     );
   };
 
-  return (
-    <div style={{ maxWidth: 720, margin: '0 auto', padding: '2rem 1rem' }}>
+  const copyCode = (code) => {
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedCode(code);
+    setTimeout(() => setCopiedCode(cur => (cur === code ? null : cur)), 1500);
+  };
 
-      {/* Header */}
-      <div style={{ marginBottom: '2rem' }}>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.15em', textTransform: 'uppercase', marginBottom: '0.25rem' }}>
-          Keep
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-          <h1 style={{ fontSize: '1.8rem', color: 'var(--text-accent)', letterSpacing: '0.05em', lineHeight: 1.1 }}>Characters</h1>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <button className="btn-primary" onClick={() => setShowNewModal(true)} disabled={creating}>
-              {creating ? 'Creating…' : '+ New Character'}
-            </button>
-            <ActionMenu label={user?.username || 'Menu'} items={[
-              user?.admin && { label: iconLabel(GearIcon, 'Admin'),       onClick: () => setShowAdmin(true) },
-              isGM &&        { label: iconLabel(SwordsIcon, 'Campaigns'),  onClick: () => setShowCampaigns(true) },
-              (isGM || hasWorlds) && { label: iconLabel(GlobeIcon, 'Worlds'), onClick: () => onWorlds?.() },
-              {                label: iconLabel(PaletteIcon, 'Appearance'), onClick: () => setShowAppearance(true) },
-              {                label: iconLabel(SignOutIcon, 'Sign Out'),   onClick: onLogout },
-            ]} />
-          </div>
-        </div>
-      </div>
-
-      {/* version line — hugs the divider just below it */}
-      <VersionTag style={{ display: 'block', marginBottom: '0.4rem' }} />
-
-      {/* divider */}
-      <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--accent), transparent)', marginBottom: '1.5rem' }} />
-
-      {/* ── Search band ── collapses to a bare glyph; the frame grows out of it ── */}
-      {(() => {
-        const isSearching = query.trim().length >= 2;
-        const sorted = searchSort === 'date'
-          ? [...results].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
-          : results;
-        const charCount = new Set(results.map(r => r.id)).size;
-        const term = query.trim();
-
-        return (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '1.5rem' }}>
-              <div style={{
-                position: 'relative', display: 'flex', alignItems: 'center',
-                width: searchOpen ? '100%' : 38, height: 38,
-                background: searchOpen ? 'var(--bg-input)' : 'transparent',
-                border: `1px solid ${searchOpen ? 'var(--border-bright)' : 'transparent'}`,
-                borderRadius: 'var(--radius)', overflow: 'hidden',
-                boxShadow: searchOpen ? '0 0 0 1px var(--accent-glow)' : 'none',
-                transition: 'width 220ms cubic-bezier(0.22,0.61,0.36,1), border-color 180ms ease, background-color 180ms ease',
-              }}>
-                <button
-                  type="button"
-                  aria-label="Search"
-                  onClick={() => (searchOpen ? collapseSearch() : openSearch())}
-                  onMouseEnter={e => { if (!searchOpen) e.currentTarget.style.color = 'var(--text-accent)'; }}
-                  onMouseLeave={e => { if (!searchOpen) e.currentTarget.style.color = 'var(--text-secondary)'; }}
-                  style={{
-                    flex: '0 0 38px', width: 38, height: 38, display: 'flex',
-                    alignItems: 'center', justifyContent: searchOpen ? 'center' : 'flex-end',
-                    paddingRight: searchOpen ? 0 : 2, background: 'none', border: 'none',
-                    cursor: searchOpen ? 'default' : 'pointer',
-                    color: searchOpen ? 'var(--text-dim)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <SearchIcon size={16} />
-                </button>
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={query}
-                  onChange={e => setQuery(e.target.value)}
-                  onBlur={collapseSearch}
-                  onKeyDown={e => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false); e.currentTarget.blur(); } }}
-                  placeholder="Search characters and session notes…"
-                  autoComplete="off"
-                  style={{
-                    flex: '1 1 auto', minWidth: 0, background: 'none', border: 'none',
-                    outline: 'none', boxShadow: 'none', color: 'var(--text-primary)', fontFamily: 'var(--font-body)',
-                    fontSize: '0.95rem', padding: '0 0.2rem',
-                    opacity: searchOpen ? 1 : 0, transition: 'opacity 140ms ease 90ms',
-                  }}
-                />
-                {searchOpen && query && (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => { setQuery(''); searchInputRef.current?.focus(); }}
-                    style={{ flex: '0 0 auto', background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: '1.05rem', lineHeight: 1, padding: '0 0.7rem 0 0.3rem' }}
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {isSearching && (
-              <div style={{ marginBottom: '1.5rem' }}>
-                {/* Results bar: count on the left, sort toggle on the right */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.62rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                    {searchLoading
-                      ? 'Searching…'
-                      : `${results.length} result${results.length === 1 ? '' : 's'} · ${charCount} character${charCount === 1 ? '' : 's'}`}
-                  </div>
-                  {results.length > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.58rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>Sort</span>
-                      {['relevance', 'date'].map(key => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setSearchSort(key)}
-                          style={{
-                            fontFamily: 'var(--font-mono)', fontSize: '0.6rem', letterSpacing: '0.06em', textTransform: 'uppercase',
-                            background: searchSort === key ? 'var(--accent-glow)' : 'none',
-                            border: `1px solid ${searchSort === key ? 'var(--accent-dim)' : 'var(--border)'}`,
-                            borderRadius: '2px', color: searchSort === key ? 'var(--text-primary)' : 'var(--text-dim)',
-                            padding: '0.2rem 0.5rem', cursor: 'pointer',
-                          }}
-                        >
-                          {key === 'relevance' ? 'Relevance' : 'Newest'}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {!searchLoading && results.length === 0 && (
-                  <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-body)', fontSize: '1rem', textAlign: 'center', padding: '2.5rem 1rem', border: '1px dashed var(--border)', borderRadius: '2px' }}>
-                    No matches for “{term}”. Try a name, a concept, or a phrase from your session notes.
-                  </div>
-                )}
-
-                {sorted.map((h, idx) => (
-                  <div
-                    key={`${h.id}-${h.label}-${h.item || ''}-${idx}`}
-                    onClick={() => onSelect(h.id)}
-                    style={{
-                      background: 'var(--bg-surface)', border: '1px solid var(--border)',
-                      borderLeft: '2px solid var(--accent-dim)', borderRadius: 'var(--radius)',
-                      padding: '0.65rem 0.9rem', marginBottom: '0.5rem', cursor: 'pointer',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.6rem' }}>
-                      <span style={{ fontFamily: 'var(--font-display)', fontSize: '1rem', color: 'var(--text-accent)' }}>{h.name}</span>
-                      <span style={{
-                        fontFamily: 'var(--font-mono)', fontSize: '0.58rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-                        color: h.tier === 'notes' ? 'var(--accent)' : 'var(--text-dim)',
-                        border: `1px solid ${h.tier === 'notes' ? 'var(--accent-dim)' : 'var(--border)'}`,
-                        borderRadius: '2px', padding: '0.08rem 0.35rem',
-                      }}>
-                        {h.label}{h.item ? ` · ${h.item}` : ''}
-                      </span>
-                      <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
-                        {h.date ? new Date(h.date).toLocaleDateString() : ''}
-                      </span>
-                    </div>
-                    <div style={{ fontFamily: 'var(--font-body)', fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.4, marginTop: '0.25rem' }}>
-                      {highlightMatch(h.snippet, term)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        );
-      })()}
-
-      {loadError && !(query.trim().length >= 2) && (
-        <div style={{
-          color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem',
-          textAlign: 'center', padding: '2rem', border: '1px dashed var(--border)',
-          borderRadius: '2px',
-        }}>
-          <div style={{ marginBottom: '0.75rem' }}>{loadError}</div>
-          <button
-            onClick={loadRoster}
-            style={{
-              fontFamily: 'var(--font-mono)', fontSize: '0.75rem',
-              padding: '0.4rem 0.9rem', background: 'transparent',
-              color: 'var(--accent)', border: '1px solid var(--accent-dim)',
-              borderRadius: '2px', cursor: 'pointer',
-            }}
-          >
-            Retry
+  const renderCampaign = (camp, { dim = false } = {}) => (
+    <section key={camp.id} className="ck-group">
+      <div className="ck-group-h">
+        <SwordsIcon size={16} />
+        <h2>{camp.name}</h2>
+        {camp.joinCode && (
+          <button type="button" className="ck-code" onClick={() => copyCode(camp.joinCode)}
+            title="Join code — copy it for your players" aria-label={`Copy join code ${camp.joinCode}`}>
+            {camp.joinCode}
+            {copiedCode === camp.joinCode ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
           </button>
-        </div>
-      )}
+        )}
+      </div>
+      <div className={`ck-rows${dim ? ' dim' : ''}`} style={dim ? { opacity: 0.65 } : undefined}>
+        {camp.characters.length === 0
+          ? <div className="ck-quiet">No characters yet. Players join with the code.</div>
+          : camp.characters.map(c => renderCard(c, { canManage: c.owner === user?.username, canRemoveCampaign: true, inGroup: true }))}
+      </div>
+    </section>
+  );
 
-      {loading && !loadError && !(query.trim().length >= 2) && (
-        <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem', textAlign: 'center', padding: '2rem' }}>
-          Loading...
-        </div>
-      )}
+  const toggleArchived = () => setShowArchived(v => {
+    const next = !v;
+    sessionStorage.setItem('ck-showArchived', next);
+    return next;
+  });
 
-      {!loading && !(query.trim().length >= 2) && (
-        <>
-          {myChars.length === 0 && otherChars.length === 0 && gmCampaigns.length === 0 && (
-            <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-body)', fontSize: '1rem', textAlign: 'center', padding: '3rem 1rem', border: '1px dashed var(--border)', borderRadius: '2px' }}>
-              No characters yet. Create one to begin.
-            </div>
+  const isSearching = query.trim().length >= 2;
+  const term = query.trim();
+  const sortedHits = searchSort === 'date'
+    ? [...results].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+    : results;
+  const hitChars = new Set(results.map(r => r.id)).size;
+  const nothingYet = myChars.length === 0 && otherChars.length === 0 && gmCampaigns.length === 0;
+
+  return (
+    <div className="ck ck-page">
+
+      {/* ── Top bar: title, search, the one filled button, account menu ── */}
+      <header className={`ck-bar${scrolled ? ' scrolled' : ''}`}>
+        <h1>Characters</h1>
+
+        <div className={`ck-search${searchOpen ? ' open' : ''}`}>
+          <button type="button" className="ck-icon-btn" aria-label="Search" title="Search"
+            onClick={() => (searchOpen ? searchInputRef.current?.focus() : openSearch())}>
+            <SearchIcon size={17} />
+          </button>
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onBlur={collapseSearch}
+            onKeyDown={e => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false); e.currentTarget.blur(); } }}
+            placeholder="Search characters and notes"
+            aria-label="Search characters and notes"
+            autoComplete="off"
+            tabIndex={searchOpen ? 0 : -1}
+          />
+          {searchOpen && query && (
+            <button type="button" className="ck-icon-btn" aria-label="Clear search"
+              onMouseDown={e => e.preventDefault() /* keep focus in the input */}
+              onClick={() => { setQuery(''); searchInputRef.current?.focus(); }}>
+              <XIcon size={15} />
+            </button>
+          )}
+        </div>
+
+        <button type="button" className="ck-primary" onClick={() => setShowNewModal(true)} disabled={creating}>
+          <PlusIcon size={15} />
+          <span>{creating ? 'Creating…' : <>New<span className="long"> character</span></>}</span>
+        </button>
+
+        <ActionMenu
+          triggerClassName="ck-avatar-btn"
+          ariaLabel="Account menu"
+          trigger={<>
+            <span className="ck-me">{(user?.username || '?').charAt(0).toUpperCase()}</span>
+            <span className="ck-chev"><ChevronDownIcon size={14} /></span>
+          </>}
+          items={[
+            user?.admin &&         { label: 'Admin',      icon: GearIcon,    onClick: () => setShowAdmin(true) },
+            isGM &&                { label: 'Campaigns',  icon: SwordsIcon,  onClick: () => setShowCampaigns(true) },
+            (isGM || hasWorlds) && { label: 'Worlds',     icon: GlobeIcon,   onClick: () => onWorlds?.() },
+            {                        label: 'Appearance', icon: PaletteIcon, onClick: () => setShowAppearance(true) },
+            { divider: true },
+            {                        label: 'Sign out',   icon: SignOutIcon, onClick: onLogout },
+          ]}
+          footer={<>
+            Signed in as {user?.username}<br />
+            Keep <VersionTag style={{ fontFamily: 'inherit', fontSize: 'inherit', letterSpacing: 0, color: 'inherit' }} />
+          </>}
+        />
+      </header>
+
+      {/* ── Search results (characters, notes, sessions) ── */}
+      {isSearching && (
+        <section className="ck-group" style={{ marginTop: '0.25rem' }}>
+          <div className="ck-group-h" style={{ flexWrap: 'wrap', rowGap: '0.4rem' }}>
+            <span style={{ marginRight: 'auto', fontSize: '0.95rem' }}>
+              {searchLoading
+                ? 'Searching…'
+                : results.length === 0
+                  ? null
+                  : `${results.length} ${results.length === 1 ? 'match' : 'matches'} in ${hitChars} ${hitChars === 1 ? 'character' : 'characters'}`}
+            </span>
+            {results.length > 1 && (
+              <span className="ck-seg" role="group" aria-label="Sort matches">
+                {['relevance', 'date'].map(key => (
+                  <button key={key} type="button" aria-pressed={searchSort === key} onClick={() => setSearchSort(key)}>
+                    {key === 'relevance' ? 'Best match' : 'Newest'}
+                  </button>
+                ))}
+              </span>
+            )}
+          </div>
+
+          {!searchLoading && results.length === 0 && (
+            <div className="ck-quiet">No character or note matches “{term}”.</div>
           )}
 
-          {myActive.length > 0 && (
-            <>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
-                My Characters
+          {sortedHits.map((h, idx) => (
+            <div key={`${h.id}-${h.label}-${h.item || ''}-${idx}`} className="ck-hit" role="link" tabIndex={0}
+              onClick={() => onSelect(h.id)}
+              onKeyDown={e => { if (e.key === 'Enter') onSelect(h.id); }}>
+              <div className="ck-hit-top">
+                <span className="ck-name" style={{ flex: '0 1 auto' }}>{h.name}</span>
+                <span className="ck-badge" style={{ display: 'inline-flex', alignItems: 'center', flex: 'none' }}>{h.label}</span>
+                {h.item && <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.item}</span>}
+                {h.date && <span className="ck-date" style={{ marginLeft: 'auto', color: 'var(--text-dim)' }} title={longDate(h.date)}>{shortDate(h.date)}</span>}
               </div>
-              {myActive.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} onStatus={handleStatus}/>)}
-            </>
+              <div className="ck-hit-snip">{highlightMatch(h.snippet, term)}</div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* ── The list ── */}
+      {!isSearching && loadError && (
+        <div className="ck-quiet" style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', paddingTop: '1.5rem' }}>
+          <span>{loadError}</span>
+          <button type="button" className="ck-primary" onClick={loadRoster}>Try again</button>
+        </div>
+      )}
+
+      {!isSearching && loading && !loadError && (
+        <div aria-busy="true" aria-label="Loading characters" style={{ marginTop: '0.25rem' }}>
+          <div className="ck-skel" /><div className="ck-skel" /><div className="ck-skel" />
+        </div>
+      )}
+
+      {!isSearching && !loading && (
+        <div className="ck-list">
+          {nothingYet && <div className="ck-quiet" style={{ paddingTop: '1.5rem' }}>No characters yet.</div>}
+
+          {myActive.length > 0 && (
+            <section className="ck-group">
+              <div className="ck-rows">
+                {myActive.map(c => renderCard(c, { canManage: c.owner === user?.username, onStatus: handleStatus }))}
+              </div>
+            </section>
           )}
 
           {otherChars.length > 0 && (
-            <div style={{ marginTop: myChars.length > 0 ? '1.5rem' : 0 }}>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
-                Free Agents
+            <section className="ck-group">
+              <div className="ck-group-h"><UserIcon size={16} /><h2>Free agents</h2></div>
+              <div className="ck-rows">
+                {otherChars.map(c => renderCard(c, { canManage: c.owner === user?.username }))}
               </div>
-              {otherChars.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} />)}
-            </div>
+            </section>
           )}
 
-          {gmCampaigns.map(camp => (
-            <div key={camp.id} style={{ marginTop: '1.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', marginBottom: '0.5rem' }}>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-                  Campaign — {camp.name}
-                </div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--accent)', letterSpacing: '0.1em' }}>
-                  {camp.joinCode}
-                </div>
-              </div>
-              <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--border), transparent)', marginBottom: '0.5rem' }} />
-              {camp.characters.length === 0
-                ? <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', padding: '0.5rem 0' }}>No characters in this campaign yet.</div>
-                : camp.characters.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} canRemoveCampaign />)
-              }
-            </div>
-          ))}
+          {gmCampaigns.map(camp => renderCampaign(camp))}
 
           {myInactive.length > 0 && (
-            <div style={{ marginTop: '1.5rem' }}>
-              <div
-                onClick={() => setShowArchived(v => {
-                  const next = !v;
-                  sessionStorage.setItem('ck-showArchived', next);
-                  return next;
-                })}
-                style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.5rem', cursor: 'pointer', userSelect: 'none' }}
-              >
-                {showArchived ? '▾' : '▸'} Inactive ({myInactive.length})
+            <section className="ck-group">
+              <div className="ck-group-h">
+                <button type="button" className="ck-disclose" aria-expanded={showArchived} onClick={toggleArchived}>
+                  <span className="ck-chev"><ChevronDownIcon size={15} /></span>
+                  Inactive <span className="n">{myInactive.length}</span>
+                </button>
               </div>
               {showArchived && (
-                <>
-                  <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--border), transparent)', marginBottom: '0.5rem' }} />
-                  {myInactive.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} onStatus={handleStatus} />)}
-                </>
+                <div className="ck-rows">
+                  {myInactive.map(c => renderCard(c, { canManage: c.owner === user?.username, onStatus: handleStatus }))}
+                </div>
               )}
-            </div>
-           )}
+            </section>
+          )}
 
           {archivedCampaigns.length > 0 && (
-            <div style={{ marginTop: '1.5rem' }}>
-              <div
-                onClick={() => setShowArchivedCampaigns(v => !v)}
-                style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '0.5rem', cursor: 'pointer', userSelect: 'none' }}
-              >
-                {showArchivedCampaigns ? '▾' : '▸'} Archived Campaigns ({archivedCampaigns.length})
+            <section className="ck-group">
+              <div className="ck-group-h">
+                <button type="button" className="ck-disclose" aria-expanded={showArchivedCampaigns}
+                  onClick={() => setShowArchivedCampaigns(v => !v)}>
+                  <span className="ck-chev"><ChevronDownIcon size={15} /></span>
+                  Archived campaigns <span className="n">{archivedCampaigns.length}</span>
+                </button>
               </div>
-              {showArchivedCampaigns && archivedCampaigns.map(camp => (
-                <div key={camp.id} style={{ marginTop: '1rem', opacity: 0.7 }}>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', marginBottom: '0.5rem' }}>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-                      Campaign — {camp.name}
-                    </div>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--accent)', letterSpacing: '0.1em' }}>
-                      {camp.joinCode}
-                    </div>
-                  </div>
-                  <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--border), transparent)', marginBottom: '0.5rem' }} />
-                  {camp.characters.length === 0
-                    ? <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', padding: '0.5rem 0' }}>No characters in this campaign.</div>
-                    : camp.characters.map(c => <CharCard key={c.id} c={c} canManage={c.owner === user?.username} canRemoveCampaign />)
-                  }
-                </div>
-              ))}
-            </div>
+              {showArchivedCampaigns && archivedCampaigns.map(camp => renderCampaign(camp, { dim: true }))}
+            </section>
           )}
-        </>
+        </div>
+      )}
+
+      {note && (
+        <div className="ck-note" role="status" key={note.key}>
+          <span>{note.text}</span>
+          {note.undo && <button type="button" onClick={() => { setNote(null); note.undo(); }}>Undo</button>}
+        </div>
       )}
 
       {showNewModal && <NewCharacterModal onConfirm={handleModalConfirm} onCancel={() => setShowNewModal(false)} />}
-      {showCampaigns && <CampaignsModal onClose={() => setShowCampaigns(false)} onStatusChange={(id, status) => setCampaigns(prev => prev.map(c => (c.id === id ? { ...c, status } : c)))} />}
-      {showAdmin && <AdminModal currentUser={user} onClose={() => setShowAdmin(false)} />}
+      {showCampaigns && <CampaignsModal onClose={() => setShowCampaigns(false)} onCampaigns={setCampaigns} showNote={showNote} />}
+      {showAdmin && <AdminModal currentUser={user} onClose={() => setShowAdmin(false)} showNote={showNote} withUndo={withUndo} />}
       {showAppearance && <AppearanceModal user={user} onUser={onUser} onClose={() => setShowAppearance(false)} />}
-      {renamingChar && <RenameModal character={renamingChar} onConfirm={handleRenameConfirm} onCancel={() => setRenamingChar(null)} />}
-      {joiningChar && <AddCampaignModal character={joiningChar} onJoin={handleJoinDone} onCancel={() => setJoiningChar(null)} />}
+      {joiningChar && <AddCampaignModal character={joiningChar} onJoin={handleJoinDone} onCancel={() => setJoiningChar(null)} showNote={showNote} />}
       {archivingChar && (
         <StatusModal
           character={archivingChar}
-          onSelect={async (status) => {
-            await handleStatus(archivingChar.id, status);
+          onSelect={(status) => {
+            const c = archivingChar;
+            const prev = !c.status || c.status === 'archived' ? (c.status ? 'inactive' : 'active') : c.status;
             setArchivingChar(null);
+            handleStatus(c.id, status);
+            showNote(`${c.name || 'Character'} is now ${statusMeta(status).label.toLowerCase()}`, () => handleStatus(c.id, prev));
           }}
           onCancel={() => setArchivingChar(null)}
         />
@@ -2768,6 +2260,9 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
       {sharingChar && (
         <ShareModal
           characterId={sharingChar.id}
+          characterName={sharingChar.name}
+          showNote={showNote}
+          withUndo={withUndo}
           onClose={() => setSharingChar(null)}
           onChanged={(hasActive) => setChars(prev => prev.map(x => (x.id === sharingChar.id ? { ...x, hasActiveShare: hasActive } : x)))}
         />
@@ -2776,6 +2271,7 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
         <TransferOwnershipModal
           character={transferringChar}
           onTransfer={handleTransferDone}
+          showNote={showNote}
           onCancel={() => setTransferringChar(null)}
         />
       )}
@@ -2790,12 +2286,12 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
                 const base = slugify(exporting.name);
                 downloadBlob(await buildExportZip(base, result.tabs, exporting.char, exporting.rolls), `${base}.zip`);
               } catch (err) {
-                window.alert('Export failed: ' + err.message);
+                showNote(`Export failed: ${err.message}`);
               } finally {
                 setExporting(null);
               }
             }}
-            onError={(err) => { window.alert('Export failed: ' + err.message); setExporting(null); }}
+            onError={(err) => { showNote(`Export failed: ${err.message}`); setExporting(null); }}
           />
         </>
       )}
@@ -2820,12 +2316,12 @@ export default function CharacterList({ onSelect, onNew, user, onUser, onLogout,
                   });
                 }
               } catch (err) {
-                window.alert('Export failed: ' + err.message);
+                showNote(`Export failed: ${err.message}`);
               } finally {
                 setImgExport(null);
               }
             }}
-            onError={(err) => { window.alert('Image export failed: ' + err.message); setImgExport(null); }}
+            onError={(err) => { showNote(`Image export failed: ${err.message}`); setImgExport(null); }}
           />
         </>
       )} */}

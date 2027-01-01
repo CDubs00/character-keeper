@@ -679,3 +679,133 @@ export function DeitiesIcon({ size = 20, ...props }) {
     </svg>
   );
 }
+
+// ── Line icons (ui-refresh) ──────────────────────────────────────────────────
+// Same 800x800 grid and currentColor as the filled set above, but drawn as
+// rounded strokes. A 64-unit round stroke matches the weight of the filled
+// glyphs (PlusIcon's bars are ~76 wide), so the two families sit together.
+function LineIcon({ size = 20, children, ...props }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 800 800"
+      fill="none" stroke="currentColor" strokeWidth="64" strokeLinecap="round" strokeLinejoin="round"
+      aria-hidden="true" {...props}>
+      {children}
+    </svg>
+  );
+}
+
+// chevron right — "this row opens"
+export function ChevronRightIcon(props) {
+  return <LineIcon {...props}><path d="M300,160L540,400L300,640" /></LineIcon>;
+}
+
+// chevron down — disclosure (rotates when open)
+export function ChevronDownIcon(props) {
+  return <LineIcon {...props}><path d="M160,300L400,540L640,300" /></LineIcon>;
+}
+
+// three dots — row / header actions menu
+export function DotsIcon(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="160" cy="400" r="62" /><circle cx="400" cy="400" r="62" /><circle cx="640" cy="400" r="62" />
+    </Icon>
+  );
+}
+
+// trash — delete
+export function TrashIcon(props) {
+  return <LineIcon {...props}><path d="M130,230L670,230M310,230L310,130L490,130L490,230M200,230L230,690L570,690L600,230M340,360L340,560M460,360L460,560" /></LineIcon>;
+}
+
+// download — export
+export function DownloadIcon(props) {
+  return <LineIcon {...props}><path d="M400,120L400,500M240,350L400,510L560,350M150,680L650,680" /></LineIcon>;
+}
+
+// copy — join code
+export function CopyIcon(props) {
+  return (
+    <LineIcon {...props}>
+      <rect x="290" y="290" width="390" height="390" rx="60" />
+      <path d="M510,290L510,180C510,147 483,120 450,120L180,120C147,120 120,147 120,180L120,450C120,483 147,510 180,510L290,510" />
+    </LineIcon>
+  );
+}
+
+// check — copied / done
+export function CheckIcon(props) {
+  return <LineIcon {...props}><path d="M150,420L320,590L650,230" /></LineIcon>;
+}
+
+// x — clear / close
+export function XIcon(props) {
+  return <LineIcon {...props}><path d="M210,210L590,590M590,210L210,590" /></LineIcon>;
+}
+
+// info — a hint sits behind this (tooltip)
+export function InfoIcon(props) {
+  return <LineIcon {...props}><circle cx="400" cy="400" r="290" /><path d="M400,370L400,540M400,260L400.5,260" /></LineIcon>;
+}
+
+// key — set password
+export function KeyIcon(props) {
+  return <LineIcon {...props}><circle cx="270" cy="530" r="140" /><path d="M370,430L660,140M560,240L660,340M470,330L540,400" /></LineIcon>;
+}
+
+// refresh — look again
+export function RefreshIcon(props) {
+  return <LineIcon {...props}><path d="M660,360C645,225 530,130 400,130C300,130 215,185 170,265M140,140L140,270L270,270M140,440C155,575 270,670 400,670C500,670 585,615 630,535M660,660L660,530L530,530" /></LineIcon>;
+}
+
+// warning — something needs a look
+export function WarnIcon(props) {
+  return <LineIcon {...props}><path d="M400,110L110,670L690,670Z" /><path d="M400,320L400,470M400,570L400.5,570" /></LineIcon>;
+}
+
+// users — people
+export function UsersIcon(props) {
+  return (
+    <LineIcon {...props}>
+      <circle cx="300" cy="270" r="120" /><path d="M90,670C90,540 185,460 300,460C415,460 510,540 510,670" />
+      <path d="M530,160C595,170 640,225 640,290C640,355 595,405 530,415M590,480C665,505 710,575 710,670" />
+    </LineIcon>
+  );
+}
+
+// ── World page (ux-playbook round, step 4) ────────────────────────────────
+// eye — "players can read this" (the partner of EyeOffIcon)
+export function EyeIcon(props) {
+  return <LineIcon {...props}><path d="M80,400C150,260 270,180 400,180C530,180 650,260 720,400C650,540 530,620 400,620C270,620 150,540 80,400Z" /><circle cx="400" cy="400" r="100" /></LineIcon>;
+}
+
+// Formatting bar. Each inserts markdown at the caret; the author still sees
+// the literal **bold** / ||fog|| / [[link]] text.
+export function BoldIcon(props) {
+  return <LineIcon {...props}><path d="M250,150L460,150C540,150 590,200 590,265C590,330 540,380 460,380L250,380ZM250,380L490,380C570,380 620,435 620,515C620,595 570,650 490,650L250,650Z" /></LineIcon>;
+}
+export function ItalicIcon(props) {
+  return <LineIcon {...props}><path d="M340,150L600,150M200,650L460,650M470,150L330,650" /></LineIcon>;
+}
+export function HeadingIcon(props) {
+  return <LineIcon {...props}><path d="M200,150L200,650M600,150L600,650M200,400L600,400" /></LineIcon>;
+}
+export function ListIcon(props) {
+  return <LineIcon {...props}><path d="M320,210L680,210M320,400L680,400M320,590L680,590M150,210L151,210M150,400L151,400M150,590L151,590" /></LineIcon>;
+}
+export function LinkIcon(props) {
+  return <LineIcon {...props}><path d="M350,450C400,510 480,515 535,460L645,350C700,295 700,205 645,150C590,95 500,95 445,150L405,190M450,350C400,290 320,285 265,340L155,450C100,505 100,595 155,650C210,705 300,705 355,650L395,610" /></LineIcon>;
+}
+export function ImageIcon(props) {
+  return <LineIcon {...props}><rect x="110" y="170" width="580" height="460" rx="60" /><circle cx="300" cy="340" r="55" /><path d="M690,500L520,340L200,630" /></LineIcon>;
+}
+// [[ ]] — link to another entry in this world
+export function WikiLinkIcon(props) {
+  return <LineIcon {...props}><path d="M280,160L160,160L160,640L280,640M520,160L640,160L640,640L520,640" /></LineIcon>;
+}
+export function ArrowUpIcon(props) {
+  return <LineIcon {...props}><path d="M400,660L400,150M220,330L400,150L580,330" /></LineIcon>;
+}
+export function ArrowDownIcon(props) {
+  return <LineIcon {...props}><path d="M400,140L400,650M220,470L400,650L580,470" /></LineIcon>;
+}

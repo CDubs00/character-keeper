@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Share page v2 (proposal)</title>
+<!-- Real stylesheet: the bar is the character sheet page's .ck-sb, the link
+     messages reuse the sign-in page's .ck-auth column. New pieces are prefixed
+     ck-share and move into index.css when built. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101s">
+<style>
+body { background: var(--bg-deep); }
+.ck-share-mark { font-family: var(--font-display); font-size: 1.15rem; color: var(--text-accent); letter-spacing: .04em; padding: 0 .35rem 0 .45rem; }
+.ck-sb .camp.concept { font-style: normal; }
+.ck-share-sheet { max-width: 1100px; margin: 0 auto; padding: .25rem 1rem 4rem; }
+.ck-share-sheet img { display: block; width: 100%; cursor: text; }
+.ck-sb .ck-badge { margin-right: .25rem; }
+/* Link problems: same column as the sign-in page. */
+.ck-auth .lead { margin: 0 0 .35rem .25rem; font-family: var(--font-body); font-size: 1.35rem; line-height: 1.3; color: var(--text-primary); }
+.ck-auth .say.plain { padding-left: .25rem; font-size: 1.02rem; color: var(--text-secondary); min-height: 0; }
+@media (max-width: 600px) { .ck-share-sheet { padding: .25rem .5rem 3rem; } .ck-share-mark { display: none; } }
+</style>
+</head>
+<body>
+<div id="page"></div>
+
+<script type="module">
+import { applyTheme } from '../../frontend/src/theme.js';
+import { ICON_SVG } from '../world/icons.js';
+import { CHAR } from './data.js';
+
+const qs = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const real = (n, s) => (ICON_SVG[n] || ICON_SVG.FileIcon).replaceAll('__S__', s);
+const phone = () => matchMedia('(max-width: 600px)').matches;
+
+let S, timer;
+function reset(state) {
+  S = { state, save: state === 'edit-error' ? 'error' : 'idle', note: state.startsWith('edit') && state !== 'edit-error' };
+}
+
+function bar() {
+  const edit = S.state.startsWith('edit');
+  const save = !edit ? '<span class="ck-badge">Read only</span>'
+    : S.save === 'saving' ? '<span class="save" role="status">Saving…</span>'
+    : S.save === 'saved' ? `<span class="save ok" role="status">${real('CheckIcon', 13)}Saved</span>`
+    : S.save === 'error' ? `<span class="save err" role="alert">${real('WarnIcon', 14)}Couldn't save<button type="button" id="retry">Try again</button></span>`
+    : '<span class="ck-badge">You can edit</span>';
+  return `<header class="ck-sb ck">
+    <span class="ck-share-mark" aria-label="Keep">Keep</span>
+    <div class="who"><div class="nm">${esc(CHAR.name)}</div><div class="camp concept">${esc(CHAR.concept)}</div></div>
+    ${save}
+  </header>`;
+}
+function render() {
+  if (S.state === 'expired' || S.state === 'missing') {
+    $('page').innerHTML = `<main class="ck-auth ck"><div style="width:100%;max-width:360px">
+      <p class="mark">Keep</p>
+      <p class="lead">${S.state === 'expired' ? 'This link has run out' : "This link doesn't work"}</p>
+      <p class="say plain">${S.state === 'expired'
+        ? 'Ask whoever sent it for a new one.'
+        : 'It may have been turned off. Ask whoever sent it for a new one.'}</p>
+    </div></main>`;
+    return;
+  }
+  $('page').innerHTML = `${bar()}
+    <main class="ck-share-sheet"><img id="sheet" src="${phone() ? 'sheet-phone.png' : 'sheet-desk.png'}" alt="The character sheet (from the game bundle)"></main>
+    ${S.note ? `<div class="ck-note" role="status"><span>Anyone with this link can change ${esc(CHAR.name)}. Changes save as you go.</span><button type="button" id="gotit">Got it</button></div>` : ''}`;
+}
+
+// A pretend edit: clicking the sheet on an edit link "changes" something.
+document.addEventListener('click', e => {
+  if (e.target.id === 'gotit') { S.note = false; return render(); }
+  if (e.target.id === 'retry') { return fakeSave(true); }
+  if (e.target.id === 'sheet' && S.state.startsWith('edit')) fakeSave(false);
+});
+function fakeSave(retry) {
+  clearTimeout(timer);
+  S.save = 'saving'; render();
+  timer = setTimeout(() => {
+    S.save = S.state === 'edit-error' && !retry ? 'error' : 'saved';
+    render();
+  }, 700);
+}
+
+function show(state) { reset(state); render(); }
+addEventListener('message', e => {
+  if (e.data?.theme) applyTheme(e.data.theme);
+  if (e.data?.state) show(e.data.state);
+});
+addEventListener('resize', () => { const img = $('sheet'); if (img) img.src = phone() ? 'sheet-phone.png' : 'sheet-desk.png'; });
+applyTheme(qs.get('theme') || 'tavern');
+show(qs.get('s') || 'view');
+</script>
+</body>
+</html>

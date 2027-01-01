@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin v2 (proposal)</title>
+<!-- Real stylesheet: fonts, theme variables AND the committed ck- styles from
+     the Character List round. Only the new window pieces are defined below. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101b">
+<style>
+.backdrop { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6); }
+
+/* The window: header (title + ×), tab pills, scrolling body. No footer. */
+.dlg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(680px, calc(100vw - 2rem));
+       height: min(640px, calc(100vh - 3rem)); display: flex; flex-direction: column; background: var(--bg-surface);
+       border-radius: 16px; box-shadow: var(--shadow-soft); overflow: hidden; }
+.dlg-h { display: flex; align-items: center; gap: .5rem; padding: 1.1rem 1rem .25rem 1.5rem; }
+.dlg-h h2 { font-size: 1.35rem; color: var(--text-primary); letter-spacing: .03em; margin-right: auto; }
+.dlg-b { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .25rem 1rem 1.5rem; }
+.fade { animation: fade var(--d1) var(--ease-out); }
+@keyframes fade { from { opacity: 0; } }
+
+/* Tabs: one pill slides to the current tab. */
+.tabs { position: relative; display: inline-flex; gap: 2px; padding: 3px; margin: .5rem 1.5rem .75rem; border-radius: var(--pill); background: var(--plate); align-self: flex-start; }
+.tabs button { position: relative; z-index: 1; height: 32px; padding: 0 .9rem; border-radius: var(--pill); display: inline-flex; align-items: center; gap: .4rem;
+               font-size: .95rem; color: var(--text-secondary); transition: color var(--d2) var(--ease-out); }
+.tabs button[aria-selected="true"] { color: var(--text-primary); }
+.tabs button:not([aria-selected="true"]):hover { color: var(--text-primary); }
+.tabs .pill { position: absolute; top: 3px; bottom: 3px; left: 0; border-radius: var(--pill); background: var(--bg-raised);
+              transition: transform var(--d2) var(--ease-out), width var(--d2) var(--ease-out); }
+
+/* Settings rows */
+.set { display: flex; align-items: center; gap: .75rem; padding: .7rem .5rem; }
+.set .l { flex: 1; min-width: 0; color: var(--text-primary); display: flex; align-items: center; gap: .4rem; }
+.info { color: var(--text-dim); display: inline-flex; cursor: help; }
+.sec { font-size: 1.02rem; font-weight: 600; color: var(--text-primary); padding: .25rem .5rem .5rem; display: flex; align-items: center; gap: .4rem; }
+.switch { width: 42px; height: 24px; border-radius: var(--pill); background: var(--bg-input); position: relative; flex: none;
+          transition: background-color var(--d2) var(--ease-out); }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-dim);
+                 transition: transform var(--d2) var(--ease-out), background-color var(--d2) var(--ease-out); }
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--bg-deep); }
+
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: .5rem; padding: 0 .5rem .75rem; }
+.sw { border-radius: 12px; padding: .5rem; display: flex; flex-direction: column; align-items: stretch; gap: .4rem; text-align: left; color: var(--text-secondary);
+      transition: background-color var(--d1) var(--ease-out), transform var(--d1) var(--ease-out); }
+.sw:hover { background: var(--plate); }
+.sw:active { transform: scale(.97); }
+.sw .pv { display: block; height: 38px; border-radius: 8px; position: relative; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.sw .pv i { position: absolute; left: 8px; bottom: 8px; width: 34px; height: 8px; border-radius: 4px; }
+.sw .pv b { position: absolute; right: 7px; top: 7px; color: var(--bg-deep); background: var(--text-primary); border-radius: 50%; width: 18px; height: 18px; display: none; align-items: center; justify-content: center; }
+.sw[aria-checked="true"] { color: var(--text-primary); }
+.sw[aria-checked="true"] .pv { box-shadow: 0 0 0 2px var(--accent); }
+.sw[aria-checked="true"] .pv b { display: flex; }
+
+/* Toolbars + inline forms */
+.bar2 { display: flex; align-items: center; gap: .5rem; padding: 0 .5rem .6rem; }
+.field { display: flex; align-items: center; gap: .4rem; height: 36px; padding: 0 .75rem; border-radius: var(--pill); background: var(--bg-input); color: var(--text-dim); flex: 1; min-width: 0; }
+.field input { border: 0; background: none; box-shadow: none; padding: 0; height: 34px; font-size: .95rem; }
+.field input:focus { box-shadow: none; }
+.field:focus-within { box-shadow: 0 0 0 1px var(--border-bright); }
+.ghost { height: 36px; padding: 0 .9rem; border-radius: var(--pill); display: inline-flex; align-items: center; gap: .4rem; color: var(--text-secondary);
+         background: var(--plate); white-space: nowrap; transition: color var(--d1) var(--ease-out), transform var(--d1) var(--ease-out); }
+.ghost:hover { color: var(--text-primary); }
+.ghost:active { transform: scale(.97); }
+.form { margin: 0 .5rem .75rem; padding: .75rem; border-radius: 12px; background: var(--plate); display: flex; flex-direction: column; gap: .6rem; }
+.form .two { display: flex; gap: .5rem; flex-wrap: wrap; }
+.form .two .field { flex: 1 1 180px; }
+.checks { display: flex; gap: .35rem; flex-wrap: wrap; align-items: center; }
+.check { height: 30px; padding: 0 .75rem 0 .55rem; border-radius: var(--pill); display: inline-flex; align-items: center; gap: .35rem; color: var(--text-secondary);
+         background: var(--bg-input); font-size: .9rem; }
+.check svg { opacity: 0; }
+.check[aria-checked="true"] { color: var(--text-primary); background: var(--bg-raised); }
+.check[aria-checked="true"] svg { opacity: 1; color: var(--accent); }
+.danger-fill { height: 32px; padding: 0 .9rem; border-radius: var(--pill); background: var(--danger); color: #fff; font-weight: 600; }
+.inline { grid-column: 2 / -1; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding-top: .4rem; color: var(--text-secondary); font-size: .92rem; }
+.ck-row.open { background: var(--plate); cursor: default; }
+.ck-row.off .ck-name { color: var(--text-secondary); }
+
+/* Logs */
+.log { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1.3fr) auto; gap: .75rem; align-items: center; padding: .45rem .75rem; border-radius: 10px; font-size: .95rem; }
+.log.four { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr) minmax(0,1.2fr) auto; }
+.log:hover { background: var(--plate); }
+.log.hd { color: var(--text-dim); font-size: .85rem; padding-top: 0; padding-bottom: .2rem; }
+.log.hd:hover { background: none; }
+.log .who { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log .when { color: var(--text-secondary); white-space: nowrap; }
+.log .ip { font-family: var(--font-mono); font-size: .82rem; color: var(--text-dim); }
+
+@media (max-width: 600px) {
+  .dlg { left: 0; top: 0; transform: none; width: 100%; height: 100%; border-radius: 0; }
+  .tabs { margin-left: 1rem; margin-right: 1rem; }
+  .tabs button { padding: 0 .65rem; }
+  .tabs button svg { display: none; }
+  .dlg-h { padding-left: 1rem; }
+  .dlg-b { padding-left: .5rem; padding-right: .5rem; }
+  .log { grid-template-columns: minmax(0,1fr) auto; }
+  .log .ip { display: none; }
+  .log.four { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; }
+}
+@media (prefers-reduced-motion: reduce) { .dlg *, .dlg { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<iframe class="backdrop" src="../character-list/v2.html" tabindex="-1" aria-hidden="true" title=""></iframe>
+<div class="scrim"></div>
+<div class="dlg ck" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+  <div class="dlg-h">
+    <h2 id="dlgTitle">Admin</h2>
+    <button class="ck-icon-btn" id="close" aria-label="Close admin" title="Close"></button>
+  </div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="dlg-b" id="body"></div>
+</div>
+
+<script type="module">
+import { applyTheme, THEMES } from '../../frontend/src/theme.js';
+import { ME, SETTINGS, USERS, SHEETS, LOGINS, SHARE_VISITS, THEME_SWATCHES } from './data.js';
+
+const P = {
+  x: '<path d="M6 6l12 12M18 6 6 18"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.2c2.1.7 3.5 2.8 3.5 5.8"/>',
+  file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>', log: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="m5 12 5 5 9-10"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  dots: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M14 9l2 2"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>',
+  warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>', shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/>',
+  swords: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6M16 16l4 4M19 21l2-2"/><path d="M9.5 6.5 14 2h3v3l-4.5 4.5"/><path d="M5 14l-2 2 4 4 2-2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/>',
+};
+const icon = (n, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+document.getElementById('close').innerHTML = icon('x', 18);
+
+// ── State ──
+let tab = new URLSearchParams(location.search).get('tab') || 'settings';
+const settings = { ...SETTINGS };
+let users = USERS.map(u => ({ ...u }));
+let sheets = SHEETS.map(s => ({ ...s }));
+let filter = '', newUser = false, newRoles = { admin: false, gm: false, player: true };
+let rowMode = null;   // { id, mode: 'password' | 'delete-sheet' }
+let logTab = 'logins';
+
+const TABS = [['settings', 'Settings', 'gear'], ['users', 'Users', 'users'], ['sheets', 'Sheets', 'file'], ['logs', 'Logs', 'log']];
+const when = d => new Date(d).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const roles = u => ['admin', 'gm', 'player'].filter(r => u[r]).map(r => ({ admin: 'Admin', gm: 'GM', player: 'Player' }[r])).join(', ') || 'No role';
+
+function renderTabs() {
+  const el = document.getElementById('tabs');
+  el.innerHTML = '<span class="pill"></span>' + TABS.map(([id, label, ic]) =>
+    `<button role="tab" data-tab="${id}" aria-selected="${id === tab}">${icon(ic, 15)}${label}</button>`).join('');
+  placePill();
+}
+function placePill() {
+  const el = document.getElementById('tabs'), cur = el.querySelector('[aria-selected="true"]'), pill = el.querySelector('.pill');
+  pill.style.width = cur.offsetWidth + 'px';
+  pill.style.transform = `translateX(${cur.offsetLeft}px)`;
+}
+
+const views = {
+  settings: () => `
+    <div class="sec">Default theme <span class="info" title="Used for share pages and for anyone who hasn't picked their own theme">${icon('info', 14)}</span></div>
+    <div class="swatches" role="radiogroup" aria-label="Default theme">
+      ${Object.entries(THEMES).map(([k, t]) => { const [bg, ac] = THEME_SWATCHES[k] || ['#111', '#888'];
+        return `<button class="sw" role="radio" data-theme-pick="${k}" aria-checked="${k === settings.theme}">
+          <span class="pv" style="background:${bg}"><i style="background:${ac}"></i><b>${icon('check', 12)}</b></span>${t.label}</button>`; }).join('')}
+    </div>
+    <div class="sec" style="padding-top:.75rem">Sheets and characters</div>
+    ${[
+      ['allowExternalLinks', 'Links to other sites', 'When off, links in sheets that lead off this site show as plain text'],
+      ['allowAttachments', 'File attachments', 'Players can keep PDFs, documents, spreadsheets and images with a character'],
+      ['allowUserListForTransfer', 'Hand characters to anyone', 'When off, Assign ownership only lists admins'],
+    ].map(([k, label, tip]) => `
+      <div class="set"><span class="l">${label}<span class="info" title="${tip}">${icon('info', 14)}</span></span>
+        <button class="switch" role="switch" data-setting="${k}" aria-checked="${!!settings[k]}" aria-label="${label}"></button></div>`).join('')}`,
+
+  users: () => {
+    const q = filter.trim().toLowerCase();
+    const list = users.filter(u => !q || u.username.toLowerCase().includes(q));
+    return `
+    <div class="bar2">
+      ${users.length > 6 || q ? `<label class="field">${icon('search', 15)}<input id="filter" value="${esc(filter)}" placeholder="Find a user" aria-label="Find a user"></label>` : '<span style="flex:1"></span>'}
+      ${newUser ? '' : `<button class="ck-primary" id="newUser">${icon('plus', 15)}New user</button>`}
+    </div>
+    ${newUser ? `
+      <div class="form" id="userForm">
+        <div class="two">
+          <label class="field"><input id="nu-name" placeholder="Username" aria-label="Username" autocomplete="off"></label>
+          <label class="field"><input id="nu-pass" type="password" placeholder="Password, 10 or more characters" aria-label="Password" autocomplete="new-password"></label>
+        </div>
+        <div class="checks">
+          ${['admin', 'gm', 'player'].map(r => `<button class="check" role="checkbox" data-newrole="${r}" aria-checked="${newRoles[r]}">${icon('check', 14)}${{ admin: 'Admin', gm: 'GM', player: 'Player' }[r]}</button>`).join('')}
+          <span style="flex:1"></span>
+          <button class="ghost" id="nu-cancel">Cancel</button>
+          <button class="ck-primary" id="nu-create">Create user</button>
+        </div>
+      </div>` : ''}
+    <div class="ck-rows">${list.map(u => {
+      const open = rowMode?.id === u.username;
+      return `<div class="ck-row${open ? ' open' : ''}" data-user="${esc(u.username)}" style="cursor:default">
+        <div class="ck-pic">${esc(u.username[0].toUpperCase())}</div>
+        <div style="min-width:0"><div class="ck-name" style="font-family:var(--font-body);font-size:1.05rem">${esc(u.username)}</div>
+          <div class="ck-meta"><span><span class="t">${roles(u)}</span></span>${u.username === ME ? '<span class="ck-badge">You</span>' : ''}</div></div>
+        <div class="ck-right"><button class="ck-icon-btn" data-umenu="${esc(u.username)}" aria-haspopup="menu" aria-label="Actions for ${esc(u.username)}" title="Actions">${icon('dots', 18)}</button></div>
+        ${open && rowMode.mode === 'password' ? `<div class="inline">
+          <label class="field" style="flex:1 1 200px"><input id="pw" type="password" placeholder="New password for ${esc(u.username)}" aria-label="New password" autocomplete="new-password"></label>
+          <button class="ghost" data-cancel>Cancel</button><button class="ck-primary" data-savepw>Save password</button></div>` : ''}
+      </div>`; }).join('')}
+      ${list.length === 0 ? `<div class="ck-quiet">No user matches “${esc(filter.trim())}”.</div>` : ''}
+    </div>`;
+  },
+
+  sheets: () => `
+    <div class="bar2"><span style="flex:1"></span><button class="ghost" id="rescan">${icon('refresh', 15)}Look for new sheets</button></div>
+    <div class="ck-rows">${sheets.map(s => {
+      const open = rowMode?.id === s.sheetId;
+      return `<div class="ck-row${s.enabled ? '' : ' off'}${open ? ' open' : ''}" style="cursor:default">
+        <div class="ck-pic" style="color:var(--text-secondary)">${icon('file', 18)}</div>
+        <div style="min-width:0"><div class="ck-name" style="font-family:var(--font-body);font-size:1.05rem">${esc(s.name)}</div>
+          <div class="ck-meta"><span><span class="t">Version ${s.version}</span></span><span style="font-family:var(--font-mono);font-size:.8rem;color:var(--text-dim)">${s.folder}/</span>
+          ${s.missing ? `<span class="ck-badge">${icon('warn', 12)}Folder missing</span>` : ''}</div></div>
+        <div class="ck-right">
+          <button class="switch" role="switch" data-sheet="${s.sheetId}" aria-checked="${s.enabled}" aria-label="Offer ${esc(s.name)} for new characters"
+            title="${s.enabled ? 'Offered for new characters' : 'Not offered for new characters. Existing characters still open'}"></button>
+          <button class="ck-icon-btn" data-smenu="${s.sheetId}" aria-haspopup="menu" aria-label="Actions for ${esc(s.name)}" title="Actions">${icon('dots', 18)}</button>
+        </div>
+        ${open ? `<div class="inline">
+          <span style="flex:1 1 240px">Delete ${esc(s.name)}? Its folder is removed and characters that use it won't open any more.</span>
+          <button class="ghost" data-cancel>Cancel</button><button class="danger-fill" data-delsheet="${s.sheetId}">Delete sheet</button></div>` : ''}
+      </div>`; }).join('')}</div>`,
+
+  logs: () => `
+    <div class="bar2"><span class="ck-seg" role="group" aria-label="Which log">
+      <button aria-pressed="${logTab === 'logins'}" data-log="logins">Sign-ins <span style="color:var(--text-dim)">${LOGINS.length}</span></button>
+      <button aria-pressed="${logTab === 'share'}" data-log="share">Share link visits <span style="color:var(--text-dim)">${SHARE_VISITS.length}</span></button>
+    </span></div>
+    ${logTab === 'logins'
+      ? `<div class="log hd"><span>User</span><span>When</span><span class="ip">Address</span></div>
+         ${LOGINS.map(l => `<div class="log"><span class="who">${esc(l.username)}</span><span class="when">${when(l.at)}</span><span class="ip">${l.ip}</span></div>`).join('')}`
+      : `<div class="log four hd"><span>Shared by</span><span>Character</span><span>When</span><span class="ip">Address</span></div>
+         ${SHARE_VISITS.map(l => `<div class="log four"><span class="who">${esc(l.sharedBy)}</span><span class="who">${esc(l.character)}</span><span class="when">${when(l.at)}</span><span class="ip">${l.ip}</span></div>`).join('')}`}`,
+};
+
+function render(fade) {
+  const b = document.getElementById('body');
+  b.innerHTML = `<div class="${fade ? 'fade' : ''}">${views[tab]()}</div>`;
+}
+
+// ── Menus (same look and rules as the app's ActionMenu) ──
+let openMenu = null;
+function closeMenu(focus) { if (!openMenu) return; openMenu.el.remove(); if (focus) openMenu.btn.focus(); openMenu = null; }
+function showMenu(btn, items) {
+  closeMenu();
+  const el = document.createElement('div');
+  el.className = 'ck-menu'; el.setAttribute('role', 'menu');
+  el.innerHTML = items.map(it => it === '-' ? '<hr>' :
+    `<button role="${it.check !== undefined ? 'menuitemcheckbox' : 'menuitem'}" ${it.check !== undefined ? `aria-checked="${it.check}"` : ''} class="${it.danger ? 'danger' : ''}" data-k="${it.k}" ${it.disabled ? 'disabled style="opacity:.45;cursor:default"' : ''}
+      title="${it.tip || ''}">${it.check !== undefined ? `<span style="width:15px;display:inline-flex">${it.check ? icon('check', 15) : ''}</span>` : icon(it.i, 15)}${it.label}</button>`).join('');
+  document.body.appendChild(el);
+  const r = btn.getBoundingClientRect(), m = el.getBoundingClientRect();
+  const below = r.bottom + 6 + m.height < innerHeight;
+  el.style.top = (below ? r.bottom + 6 : r.top - 6 - m.height) + 'px';
+  el.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
+  el.style.transformOrigin = below ? 'top right' : 'bottom right';
+  openMenu = { el, btn };
+  el.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
+  return el;
+}
+document.addEventListener('pointerdown', e => { if (openMenu && !openMenu.el.contains(e.target) && !openMenu.btn.contains(e.target)) closeMenu(); });
+
+// ── Note + Undo (same as the list) ──
+let pending = null, noteTimer;
+function note(text, undo) {
+  document.querySelector('.ck-note')?.remove(); clearTimeout(noteTimer);
+  const n = document.createElement('div'); n.className = 'ck-note'; n.setAttribute('role', 'status');
+  n.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  document.body.appendChild(n);
+  if (undo) n.querySelector('button').onclick = () => { undo(); n.remove(); };
+  noteTimer = setTimeout(() => n.remove(), undo ? 5000 : Math.max(2000, text.length / 17 * 1000));
+}
+
+function userMenu(btn, u) {
+  const self = u.username === ME;
+  const el = showMenu(btn, [
+    { k: 'admin', label: 'Admin', check: u.admin, disabled: self, tip: self ? "You can't remove your own admin role" : '' },
+    { k: 'gm', label: 'GM', check: u.gm },
+    { k: 'player', label: 'Player', check: u.player },
+    '-',
+    { k: 'pw', i: 'key', label: 'Set password' },
+    !self && { k: 'del', i: 'trash', label: 'Delete user', danger: true },
+  ].filter(Boolean));
+  el.addEventListener('click', e => {
+    const k = e.target.closest('[data-k]:not([disabled])')?.dataset.k; if (!k) return;
+    closeMenu();
+    if (['admin', 'gm', 'player'].includes(k)) { u[k] = !u[k]; render(); }
+    else if (k === 'pw') { rowMode = { id: u.username, mode: 'password' }; render(); document.getElementById('pw')?.focus(); }
+    else if (k === 'del') {
+      const idx = users.indexOf(u);
+      users = users.filter(x => x !== u); render();
+      note(`Deleted ${u.username}. Their characters stay.`, () => { users.splice(idx, 0, u); render(); });
+    }
+  });
+}
+function sheetMenu(btn, s) {
+  const el = showMenu(btn, [{ k: 'del', i: 'trash', label: 'Delete sheet', danger: true }]);
+  el.addEventListener('click', e => { if (e.target.closest('[data-k]')) { closeMenu(); rowMode = { id: s.sheetId, mode: 'delete' }; render(); } });
+}
+
+// ── Events ──
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]');
+  if (t && t.dataset.tab !== tab) { tab = t.dataset.tab; rowMode = null; renderTabs(); render(true); return; }
+  const th = e.target.closest('[data-theme-pick]');
+  if (th) { settings.theme = th.dataset.themePick; render(); return; }
+  const st = e.target.closest('[data-setting]');
+  if (st) { settings[st.dataset.setting] = !settings[st.dataset.setting]; st.setAttribute('aria-checked', settings[st.dataset.setting]); return; }
+  const sh = e.target.closest('[data-sheet]');
+  if (sh) { const s = sheets.find(x => x.sheetId === sh.dataset.sheet); s.enabled = !s.enabled; render(); return; }
+  const um = e.target.closest('[data-umenu]');
+  if (um) { if (openMenu?.btn === um) return closeMenu(); return userMenu(um, users.find(u => u.username === um.dataset.umenu)); }
+  const sm = e.target.closest('[data-smenu]');
+  if (sm) { if (openMenu?.btn === sm) return closeMenu(); return sheetMenu(sm, sheets.find(s => s.sheetId === sm.dataset.smenu)); }
+  if (e.target.closest('[data-cancel]')) { rowMode = null; render(); return; }
+  if (e.target.closest('[data-savepw]')) { const u = rowMode.id; rowMode = null; render(); note(`Password set for ${u}`); return; }
+  const ds = e.target.closest('[data-delsheet]');
+  if (ds) { const s = sheets.find(x => x.sheetId === ds.dataset.delsheet); sheets = sheets.filter(x => x !== s); rowMode = null; render(); note(`Deleted ${s.name}`); return; }
+  if (e.target.closest('#newUser')) { newUser = true; render(); document.getElementById('nu-name').focus(); return; }
+  if (e.target.closest('#nu-cancel')) { newUser = false; render(); return; }
+  const nr = e.target.closest('[data-newrole]');
+  if (nr) { newRoles[nr.dataset.newrole] = !newRoles[nr.dataset.newrole]; nr.setAttribute('aria-checked', newRoles[nr.dataset.newrole]); return; }
+  if (e.target.closest('#nu-create')) {
+    const name = document.getElementById('nu-name').value.trim();
+    if (!name) { document.getElementById('nu-name').focus(); return; }
+    users.push({ username: name, ...newRoles }); newUser = false; render(); note(`Created ${name}`); return;
+  }
+  if (e.target.closest('#rescan')) { note('No new sheets found'); return; }
+  const lg = e.target.closest('[data-log]');
+  if (lg) { logTab = lg.dataset.log; render(); return; }
+  if (e.target.closest('#close')) { note('Closes the window'); }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'filter') { filter = e.target.value; const pos = e.target.selectionStart; render(); const f = document.getElementById('filter'); f.focus(); f.setSelectionRange(pos, pos); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if (openMenu) { e.preventDefault(); closeMenu(true); return; }
+    if (rowMode || newUser) { rowMode = null; newUser = false; render(); return; }
+    note('Esc closes the window, same as ×');
+  }
+  if (openMenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault(); const b = [...openMenu.el.querySelectorAll('button:not([disabled])')];
+    const i = b.indexOf(document.activeElement); b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus();
+  }
+  if (e.key === 'Enter' && e.target.id === 'pw') document.querySelector('[data-savepw]')?.click();
+  if (e.key === 'Enter' && (e.target.id === 'nu-name' || e.target.id === 'nu-pass')) document.getElementById('nu-create')?.click();
+});
+document.getElementById('body').addEventListener('scroll', () => closeMenu(), { passive: true });
+addEventListener('resize', placePill);
+
+window.addEventListener('message', e => {
+  if (e.data?.theme) { applyTheme(e.data.theme); document.querySelector('.backdrop').contentWindow?.postMessage({ theme: e.data.theme }, '*'); }
+  if (e.data?.tab) { tab = e.data.tab; rowMode = null; renderTabs(); render(); }
+});
+applyTheme(new URLSearchParams(location.search).get('theme') || 'tavern');
+renderTabs(); render();
+document.fonts?.ready.then(placePill);
+</script>
+</body>
+</html>

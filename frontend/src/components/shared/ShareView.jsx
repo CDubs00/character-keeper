@@ -1,91 +1,137 @@
+// ShareView.jsx — the page someone sees when you send them a share link
+// (ux-playbook round, step 9). They are not signed in.
+//
+// Top bar is the character sheet page's bar: a small "Keep", the name with the
+// concept under it, and on the right "Read only" or "You can edit". On an edit
+// link that label turns into the save state (Saving… / Saved / Couldn't save
+// + Try again), so a failed save is never silent. Edit links also show a
+// one-time note saying anyone with the link can change the character.
+// An expired or wrong link gets the sign-in page's plain column.
+
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import SheetRenderer from '../SheetRenderer';
-import { Toast } from './UI';
+import { CheckIcon, WarnIcon } from './Icons';
+
+const SAVE_DELAY_MS = 800;
+const noteKey = (token) => `ck-share-note-${token}`;
 
 export default function ShareView() {
   const { token } = useParams();
   const [char, setChar] = useState(null);
   const [permission, setPermission] = useState('view');
-  const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
+  const [problem, setProblem] = useState(null);      // 'expired' | 'missing' | null
+  const [save, setSave] = useState('idle');           // idle | saving | saved | error
+  const [note, setNote] = useState(false);
+  const [slow, setSlow] = useState(false);            // show "Loading…" only if it takes a moment
   const saveTimer = useRef(null);
+  const pending = useRef(null);                       // the latest unsaved copy
 
   useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 300);
     fetch(`/api/share/${token}`)
-      .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e)))
-      .then(data => {
+      .then(async (r) => {
+        if (r.ok) return r.json();
+        setProblem(r.status === 410 ? 'expired' : 'missing');
+        return null;
+      })
+      .then((data) => {
+        if (!data) return;
         setChar(data.char);
         setPermission(data.permission);
+        if (data.permission === 'edit') {
+          try { setNote(!localStorage.getItem(noteKey(token))); } catch { setNote(true); }
+        }
       })
-      .catch(e => setError(e.error || 'Something went wrong'));
+      .catch(() => setProblem('missing'))
+      .finally(() => clearTimeout(t));
+    return () => clearTimeout(t);
   }, [token]);
 
-  const doSave = useCallback(async (current) => {
-    const res = await fetch(`/api/share/${token}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(current),
-    });
-    if (res.ok) {
-      setToast('Saved');
-      setTimeout(() => setToast(''), 2000);
+  const doSave = useCallback(async () => {
+    const current = pending.current;
+    if (!current) return;
+    setSave('saving');
+    try {
+      const res = await fetch(`/api/share/${token}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(current),
+      });
+      if (!res.ok) { setSave('error'); return; }
+      // Only clear if nothing newer was typed while this save was in flight.
+      if (pending.current === current) { pending.current = null; setSave('saved'); }
+    } catch {
+      setSave('error');
     }
   }, [token]);
 
-  // SheetRenderer passes the full new char object (not a patch),
-  // so update replaces state directly and schedules a save
+  // SheetRenderer passes the full new char object (not a patch), so update
+  // replaces state directly and schedules a save.
   const update = useCallback((newChar) => {
     if (permission !== 'edit') return;
     setChar(newChar);
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => doSave(newChar), 800);
+    pending.current = newChar;
+    setSave('saving');
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(doSave, SAVE_DELAY_MS);
   }, [permission, doSave]);
 
-  if (error) return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', flexDirection: 'column', gap: '1rem' }}>
-      <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.2rem', color: 'var(--text-accent)' }}>
-        {error === 'Link expired' ? 'This link has expired' : 'Link not found'}
+  // Leaving the page sends anything still waiting.
+  useEffect(() => () => { clearTimeout(saveTimer.current); if (pending.current) doSave(); }, [doSave]);
+
+  const closeNote = () => {
+    setNote(false);
+    try { localStorage.setItem(noteKey(token), '1'); } catch { /* private mode: it just shows again */ }
+  };
+
+  if (problem) return (
+    <main className="ck-auth ck">
+      <div className="ck-share-gone">
+        <p className="mark">Keep</p>
+        <h1>{problem === 'expired' ? 'This link has run out' : "This link doesn't work"}</h1>
+        <p>{problem === 'expired'
+          ? 'Ask whoever sent it for a new one.'
+          : 'It may have been turned off. Ask whoever sent it for a new one.'}</p>
       </div>
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
-        Ask the character owner to generate a new share link
-      </div>
-    </div>
+    </main>
   );
 
-  if (!char) return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
-      Loading...
-    </div>
-  );
+  if (!char) return <main className="ck-share-wait">{slow ? 'Loading…' : ''}</main>;
 
+  const edit = permission === 'edit';
+  let status;
+  if (!edit) status = <span className="ck-badge">Read only</span>;
+  else if (save === 'saving') status = <span className="save" role="status">Saving…</span>;
+  else if (save === 'saved') status = <span className="save ok" role="status"><CheckIcon size={13} />Saved</span>;
+  else if (save === 'error') status = (
+    <span className="save err" role="alert">
+      <WarnIcon size={14} />Couldn't save
+      <button type="button" onClick={doSave}>Try again</button>
+    </span>
+  );
+  else status = <span className="ck-badge">You can edit</span>;
+
+  const name = char.info?.name || 'Unnamed character';
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '1.5rem 1rem 4rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-          Keep — {permission === 'edit' ? 'Shared (Editable)' : 'Shared (View Only)'}
+    <div className="ck-share">
+      <header className="ck-sb ck">
+        <span className="ck-share-mark">Keep</span>
+        <div className="who">
+          <div className="nm">{name}</div>
+          {char.info?.concept && <div className="camp">{char.info.concept}</div>}
         </div>
-        {permission === 'edit' && (
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--accent)' }}>
-            Editing enabled — changes save automatically
-          </div>
-        )}
-      </div>
-
-      <div style={{ marginBottom: '1.5rem' }}>
-        <h1 style={{ fontSize: '1.5rem', color: 'var(--text-accent)', letterSpacing: '0.08em' }}>
-          {char.info?.name || 'Character'}
-        </h1>
-        {char.info?.concept && (
-          <div style={{ fontFamily: 'var(--font-body)', fontStyle: 'italic', color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
-            {char.info.concept}
-          </div>
-        )}
-        <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--accent), transparent)', marginTop: '0.5rem' }} />
-      </div>
-
-      <SheetRenderer char={char} update={update} charId={char.id} readOnly={permission !== 'edit'} />
-      <Toast message={toast} />
+        {status}
+      </header>
+      <main className="ck-share-sheet">
+        <SheetRenderer char={char} update={update} charId={char.id} readOnly={!edit} />
+      </main>
+      {note && (
+        <div className="ck-note ck" role="status">
+          <span>Anyone with this link can change {name}. Changes save as you go.</span>
+          <button type="button" onClick={closeNote}>Got it</button>
+        </div>
+      )}
     </div>
   );
 }

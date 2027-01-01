@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin v1 (today)</title>
+<!-- The app's real stylesheet; markup and inline styles copied from
+     AdminModal / AdminTabs / Admin*Tab in CharacterList.jsx. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101b">
+<style>
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.75); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  .box { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 4px; width: 100%; max-width: 500px; max-height: calc(100vh - 2rem); display: flex; flex-direction: column; box-shadow: 0 8px 32px rgba(0,0,0,.4); }
+  .head { padding: 2rem 2rem 1rem; }
+  .eyebrow { font-family: var(--font-mono); font-size: .65rem; color: var(--text-dim); letter-spacing: .15em; text-transform: uppercase; margin-bottom: .35rem; }
+  .body { padding: 0 2rem; flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+  .foot { display: flex; justify-content: flex-end; padding: 1rem 2rem 2rem; }
+  .tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; position: sticky; top: 0; background: var(--bg-surface); z-index: 1; }
+  .tabs button { padding: .55rem .9rem; background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--text-dim); font-family: var(--font-mono); font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; margin-bottom: -1px; border-radius: 0; }
+  .tabs button.on { border-bottom-color: var(--accent); color: var(--text-accent); }
+  .lbl { font-family: var(--font-body); font-size: .85rem; color: var(--text-secondary); }
+  .desc { font-family: var(--font-mono); font-size: .7rem; color: var(--text-dim); margin-top: .15rem; line-height: 1.5; }
+  .switch { width: 44px; height: 24px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-input); position: relative; padding: 0; flex: none; }
+  .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-dim); transition: left .15s; }
+  .switch.on { border-color: var(--accent); }
+  .switch.on::after { left: 23px; background: var(--accent); }
+  .srow { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+  .chip { font-family: var(--font-mono); font-size: .58rem; letter-spacing: .1em; text-transform: uppercase; padding: .25rem .55rem; border: 1px solid var(--border); background: transparent; color: var(--text-dim); border-radius: 2px; }
+  .chip.on { border-color: var(--accent); color: var(--text-accent); background: var(--accent-glow); }
+  .card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 2px; padding: .6rem .75rem; margin-bottom: .5rem; display: flex; align-items: center; gap: .5rem; }
+  .dots { width: 2rem; height: 1.8rem; padding: 0; background: var(--bg-input); border: 1px solid var(--border); color: var(--text-secondary); }
+  .swatch { display: inline-flex; align-items: center; gap: .4rem; padding: .3rem .6rem; border: 1px solid var(--border); background: var(--bg-raised); color: var(--text-secondary); font-family: var(--font-body); font-size: .85rem; letter-spacing: 0; margin: 0 .35rem .35rem 0; border-radius: 2px; }
+  .swatch.on { border-color: var(--accent); color: var(--text-accent); }
+  .swatch i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: .72rem; }
+  th { text-align: left; color: var(--text-dim); font-weight: normal; letter-spacing: .1em; text-transform: uppercase; font-size: .6rem; padding: .5rem; border-bottom: 1px solid var(--border); }
+  td { padding: .5rem; border-bottom: 1px solid var(--border); color: var(--text-secondary); }
+  td:first-child { color: var(--text-primary); }
+  .sub { display: flex; gap: .25rem; border-bottom: 1px solid var(--border); margin-bottom: .75rem; }
+  .sub button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-dim); font-family: var(--font-mono); font-size: .72rem; letter-spacing: .04em; padding: .4rem .6rem; border-radius: 0; margin-bottom: -1px; }
+  .sub button.on { border-bottom-color: var(--accent); color: var(--text-accent); }
+</style>
+</head>
+<body>
+<iframe src="../character-list/v1.html" tabindex="-1" aria-hidden="true" title="" style="position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none"></iframe>
+<div class="overlay"><div class="box">
+  <div class="head"><div class="eyebrow">Settings</div><h2 style="font-size:1.3rem;color:var(--text-accent);margin:0">Admin Panel</h2></div>
+  <div class="body" id="body"></div>
+  <div class="foot"><button class="btn-ghost">Close</button></div>
+</div></div>
+<script type="module">
+import { applyTheme, THEMES } from '../../frontend/src/theme.js';
+import { ME, SETTINGS, USERS, SHEETS, LOGINS, SHARE_VISITS, THEME_SWATCHES } from './data.js';
+
+let tab = new URLSearchParams(location.search).get('tab') || 'settings';
+let logTab = 'logins';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const stamp = d => { const x = new Date(d); const p = n => String(n).padStart(2, '0');
+  const h = x.getHours() % 12 || 12; return `${x.getFullYear()}.${p(x.getMonth() + 1)}.${p(x.getDate())} ${p(h)}:${p(x.getMinutes())}:${p(x.getSeconds())} ${x.getHours() < 12 ? 'AM' : 'PM'}`; };
+
+const tabs = () => `<div class="tabs" role="tablist">${['settings', 'users', 'sheets', 'logs'].map(t =>
+  `<button data-tab="${t}" class="${t === tab ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>`;
+
+const sw = (on, t) => `<button class="switch ${on ? 'on' : ''}" title="${t}"></button>`;
+
+const views = {
+  settings: () => `
+    <div style="margin-bottom:1rem">
+      <div class="lbl" style="margin-bottom:.2rem">Default theme</div>
+      <div class="desc" style="margin-bottom:.5rem">Used for share pages and users who haven't picked their own.</div>
+      ${Object.entries(THEMES).map(([k, t]) => `<button class="swatch ${k === SETTINGS.theme ? 'on' : ''}"><i style="background:${THEME_SWATCHES[k]?.[1]}"></i>${t.label}</button>`).join('')}
+    </div>
+    <div class="srow"><div><div class="lbl">Allow external links in sheets</div><div class="desc">When off, off-site links in sheet content render as plain text.</div></div>${sw(SETTINGS.allowExternalLinks, 'External links blocked')}</div>
+    <div class="srow"><div><div class="lbl">Allow file attachments</div><div class="desc">Lets players keep PDFs, docs, spreadsheets and images with a character.</div></div>${sw(SETTINGS.allowAttachments, 'Attachments allowed')}</div>
+    <div class="srow"><div><div class="lbl">Show all users for transfer</div><div class="desc">When off, "Assign Ownership" only shows admins. When on, all users appear in the list.</div></div>${sw(SETTINGS.allowUserListForTransfer, 'Only admins shown for transfer')}</div>`,
+  users: () => `
+    <input type="text" placeholder="Filter ${USERS.length} users…" style="margin-bottom:.75rem">
+    ${USERS.map(u => `<div class="card">
+      <div style="flex:1;min-width:0;font-size:1rem;color:var(--text-primary)">${esc(u.username)}${u.username === ME ? ' <span style="font-family:var(--font-mono);font-size:.6rem;color:var(--text-dim);letter-spacing:.1em;text-transform:uppercase;margin-left:.4rem">You</span>' : ''}</div>
+      <button class="chip ${u.admin ? 'on' : ''}">Admin</button><button class="chip ${u.gm ? 'on' : ''}">GM</button><button class="chip ${u.player ? 'on' : ''}">Player</button>
+      <button class="dots">⋯</button></div>`).join('')}
+    <div style="border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem">
+      <div class="desc" style="text-transform:uppercase;letter-spacing:.12em;margin-bottom:.5rem">Create user</div>
+      <div style="display:flex;gap:.5rem;margin-bottom:.5rem"><input placeholder="username"><input placeholder="password" type="password"></div>
+      <div style="display:flex;gap:.35rem;align-items:center"><button class="chip">Admin</button><button class="chip">GM</button><button class="chip on">Player</button>
+      <button class="btn-primary" style="margin-left:auto">+ Create</button></div>
+    </div>`,
+  sheets: () => `
+    <button class="btn-ghost" style="margin-bottom:.75rem">Refresh Bundles</button>
+    ${SHEETS.map(s => `<div class="card" style="opacity:${s.enabled ? 1 : .6}">
+      <div style="flex:1;min-width:0"><div style="font-size:1rem;color:var(--text-primary)">${esc(s.name)}</div>
+      <div class="desc">v${s.version} · ${s.folder}/</div></div>
+      ${sw(s.enabled, s.enabled ? 'Enabled — visible in New Character' : 'Disabled — hidden from New Character')}
+      <button class="dots">⋯</button></div>`).join('')}
+    <div class="desc" style="margin-top:.75rem">Disable hides a bundle from the New Character picker — existing characters that use it keep working. Delete removes both the bundle folder and the registry row; any character built on a deleted bundle will fail to render.</div>`,
+  logs: () => `
+    <div class="sub"><button data-log="logins" class="${logTab === 'logins' ? 'on' : ''}">Logins (${LOGINS.length})</button><button data-log="share" class="${logTab === 'share' ? 'on' : ''}">Share Accesses (${SHARE_VISITS.length})</button></div>
+    <div style="border:1px solid var(--border);border-radius:2px;max-height:260px;overflow:auto">
+    ${logTab === 'logins'
+      ? `<table><thead><tr><th>Username</th><th>Date / Time</th><th>IP Address</th></tr></thead><tbody>${LOGINS.map(l => `<tr><td>${esc(l.username)}</td><td>${stamp(l.at)}</td><td>${l.ip}</td></tr>`).join('')}</tbody></table>`
+      : `<table><thead><tr><th>Shared By</th><th>Character</th><th>Date / Time</th><th>IP Address</th></tr></thead><tbody>${SHARE_VISITS.map(l => `<tr><td>${esc(l.sharedBy)}</td><td>${esc(l.character)}</td><td>${stamp(l.at)}</td><td>${l.ip}</td></tr>`).join('')}</tbody></table>`}
+    </div>`,
+};
+
+function render() { document.getElementById('body').innerHTML = tabs() + views[tab](); }
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); }
+  const l = e.target.closest('[data-log]'); if (l) { logTab = l.dataset.log; render(); }
+});
+window.addEventListener('message', e => {
+  if (e.data?.theme) { applyTheme(e.data.theme); document.querySelector('iframe').contentWindow?.postMessage({ theme: e.data.theme }, '*'); }
+  if (e.data?.tab) { tab = e.data.tab; render(); }
+});
+applyTheme(new URLSearchParams(location.search).get('theme') || 'tavern');
+render();
+</script>
+</body>
+</html>

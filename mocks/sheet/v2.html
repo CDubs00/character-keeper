@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Character sheet page v2 (proposal)</title>
+<!-- Real stylesheet (fonts, themes, the committed ck- classes). New pieces
+     below are prefixed ck-sb (bar), ck-dt (dice tray), ck-roll (result),
+     ck-rl (roll log), ck-fl (files) and ck-fv (file viewer); they move into
+     index.css when built. The sheet is a picture of the real one: it belongs
+     to the game bundle and is not part of this round. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101s">
+<style>
+body { background: var(--bg-deep); }
+
+/* ── Top bar ── */
+.ck-sb { position: sticky; top: 0; z-index: 100; height: 56px; display: flex; align-items: center; gap: .35rem; padding: 0 .75rem 0 .5rem;
+         background: color-mix(in srgb, var(--bg-deep) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.ck-sb .who { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding-left: .15rem; }
+.ck-sb .nm { font-family: var(--font-display); font-size: 1.2rem; line-height: 1.15; color: var(--text-primary); letter-spacing: .03em;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-sb .camp { display: flex; align-items: center; gap: .3rem; font-size: .85rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; }
+.ck-sb .save { display: inline-flex; align-items: center; gap: .3rem; margin-right: .35rem; font-size: .88rem; color: var(--text-dim); white-space: nowrap; }
+.ck-sb .save.err { color: var(--danger); }
+.ck-sb .save.err button { color: var(--text-accent); font-weight: 600; margin-left: .25rem; }
+.ck-sb .ck-icon-btn[aria-pressed="true"] { background: var(--plate); color: var(--text-accent); }
+.ck-sb-sheet img { display: block; width: 100%; }
+
+/* ── Dice tray: a floating panel (desktop) or a bottom sheet (phone) ── */
+.ck-dt { position: fixed; left: 1rem; top: 68px; z-index: 90; width: 236px; padding: .6rem; border-radius: 16px;
+         background: var(--bg-surface); box-shadow: var(--shadow-soft); font-family: var(--font-body);
+         animation: ck-dt-in var(--d2) var(--ease-out); }
+@keyframes ck-dt-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+.ck-dt-grip { display: flex; justify-content: center; align-items: center; height: 18px; margin: -.35rem -.6rem .15rem; cursor: grab;
+               touch-action: none; border-radius: 16px 16px 0 0; outline: none; }
+.ck-dt-grip::before { content: ''; width: 36px; height: 4px; border-radius: var(--pill); background: var(--border-bright);
+                      transition: background-color var(--d1) var(--ease-out), width var(--d1) var(--ease-out); }
+.ck-dt-grip:hover::before, .ck-dt-grip:focus-visible::before, .ck-dt.moving .ck-dt-grip::before { background: var(--text-secondary); width: 44px; }
+.ck-dt-h { display: flex; align-items: center; gap: .25rem; margin-bottom: .45rem; cursor: grab; touch-action: none; }
+.ck-dt.moving, .ck-dt.moving * { cursor: grabbing !important; user-select: none; }
+.ck-dt.moving { box-shadow: var(--shadow-soft), 0 12px 32px rgba(0,0,0,.35); }
+.ck-dt-h .ck-seg { margin-right: auto; }
+.ck-dt-h .ck-seg button { height: 30px; font-size: .92rem; padding: 0 .85rem; }
+.ck-dt-h .ck-icon-btn { width: 32px; height: 32px; }
+.ck-dt-dice { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.ck-die { position: relative; height: 60px; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: var(--text-secondary);
+          transition: background-color var(--d1) var(--ease-out), color var(--d1) var(--ease-out), transform var(--d1) var(--ease-out); }
+.ck-die:hover { background: var(--plate); color: var(--text-primary); }
+.ck-die:active { transform: scale(.97); }
+.ck-die.on { color: var(--text-accent); }
+.ck-die .n { position: absolute; top: 5px; right: 7px; min-width: 20px; height: 20px; padding: 0 .3rem; border-radius: var(--pill);
+             background: var(--accent); color: var(--bg-deep); font-size: .8rem; font-weight: 600; line-height: 20px; text-align: center; }
+.ck-dt-mod { display: flex; align-items: center; gap: .25rem; padding: .55rem .25rem 0 .4rem; color: var(--text-secondary); font-size: .95rem; }
+.ck-dt-mod .l { margin-right: auto; }
+.ck-dt-mod .v { min-width: 2.2rem; text-align: center; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.ck-dt-mod .ck-icon-btn { width: 30px; height: 30px; font-size: 1.1rem; }
+.ck-dt-pool { min-height: 2rem; padding: .45rem .4rem .35rem; font-size: .92rem; color: var(--text-dim); }
+.ck-dt-pool code { font-family: var(--font-mono); font-size: .88rem; color: var(--text-primary); background: none; padding: 0; }
+.ck-dt-act { display: flex; gap: .4rem; }
+.ck-dt-act .ck-primary { flex: 1; justify-content: center; }
+.ck-dt-ms { display: flex; flex-direction: column; gap: 2px; }
+.ck-dt-m { display: flex; align-items: center; gap: .25rem; border-radius: 12px; transition: background-color var(--d1) var(--ease-out); }
+.ck-dt-m:hover { background: var(--plate); }
+.ck-dt-m > .go { flex: 1; min-width: 0; text-align: left; padding: .45rem .5rem .45rem .6rem; border-radius: 12px; transition: transform var(--d1) var(--ease-out); }
+.ck-dt-m > .go:active { transform: scale(.99); }
+.ck-dt-m .t { display: block; color: var(--text-primary); font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-dt-m code { display: block; font-family: var(--font-mono); font-size: .8rem; color: var(--text-secondary); background: none; padding: 0; }
+.ck-dt-m .ck-icon-btn { width: 32px; height: 32px; color: var(--text-dim); opacity: 0; transition: opacity var(--d1) var(--ease-out); }
+.ck-dt-m:hover .ck-icon-btn, .ck-dt-m .ck-icon-btn:focus-visible { opacity: 1; }
+@media (hover: none) { .ck-dt-m .ck-icon-btn { opacity: 1; } }
+.ck-dt-empty { color: var(--text-secondary); font-size: .92rem; line-height: 1.45; padding: .4rem .5rem .6rem; }
+.ck-dt .ck-ghost.new { margin-top: .3rem; }
+
+/* ── Roll result ── */
+.ck-roll { position: fixed; left: 50%; top: 40%; z-index: 95; transform: translate(-50%, -50%); min-width: 170px; padding: .85rem 1.5rem 1rem;
+           border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-soft); text-align: center; cursor: pointer;
+           font-family: var(--font-body); animation: ck-roll-in var(--d2) var(--ease-out); }
+@keyframes ck-roll-in { from { opacity: 0; transform: translate(-50%, -46%) scale(.96); } }
+.ck-roll .lbl { color: var(--text-secondary); font-size: .92rem; margin-bottom: .1rem; }
+.ck-roll .tot { font-family: var(--font-display); font-size: 2.8rem; line-height: 1.05; color: var(--text-accent); font-variant-numeric: tabular-nums; }
+.ck-dice { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .7rem; color: var(--text-secondary); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.ck-roll .ck-dice { justify-content: center; margin-top: .35rem; }
+.ck-dice > span { display: inline-flex; align-items: center; gap: .25rem; }
+
+/* ── Roll log: a side panel ── */
+.ck-rl { position: fixed; top: 0; right: 0; bottom: 0; z-index: 110; width: min(380px, 100vw); display: flex; flex-direction: column;
+         background: var(--bg-surface); box-shadow: var(--shadow-soft); font-family: var(--font-body);
+         transform: translateX(105%); visibility: hidden; transition: transform var(--d3) var(--ease-out), visibility 0s linear var(--d3); }
+.ck-rl.open { transform: none; visibility: visible; transition: transform var(--d3) var(--ease-out); }
+.ck-rl .ck-dlg-h { padding-left: 1.25rem; }
+.ck-rl-cmd { display: flex; gap: .4rem; padding: .35rem 1rem .6rem; }
+.ck-rl-cmd .ck-field { flex: 1; min-width: 0; padding-right: .2rem; }
+.ck-rl-cmd .ck-field input { font-family: var(--font-mono); font-size: .9rem; }
+.ck-rl-cmd .ck-field .ck-icon-btn { width: 30px; height: 30px; flex: none; }
+.ck-rl .ck-err { padding: 0 1.5rem .5rem; }
+.ck-rl-help { margin: 0 1rem .75rem; padding: .5rem .25rem .6rem; border-radius: 12px; background: var(--plate); max-height: 45vh; overflow-y: auto; }
+.ck-rl-help h3 { font-family: var(--font-body); font-size: .9rem; font-weight: 600; letter-spacing: 0; color: var(--text-primary); margin: .45rem .6rem .15rem; }
+.ck-rl-help button { display: flex; width: 100%; align-items: center; gap: .75rem; min-height: 32px; padding: 0 .6rem; border-radius: 8px; text-align: left;
+                     color: var(--text-secondary); font-size: .9rem; }
+.ck-rl-help button:hover { background: var(--bg-raised); color: var(--text-primary); }
+.ck-rl-help button code { margin-left: auto; font-family: var(--font-mono); font-size: .82rem; color: var(--text-accent); background: none; padding: 0; }
+.ck-rl-help .top { padding: .1rem .6rem .3rem; color: var(--text-secondary); font-size: .88rem; }
+.ck-rl-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 .5rem 1rem; }
+.ck-rl-row { display: flex; align-items: center; gap: .75rem; padding: .55rem .75rem; border-radius: 12px; }
+.ck-rl-row:hover { background: var(--plate); }
+.ck-rl-row .l { flex: 1; min-width: 0; }
+.ck-rl-row .meta { display: flex; gap: .6rem; margin-top: .15rem; font-size: .85rem; color: var(--text-dim); white-space: nowrap; overflow: hidden; }
+.ck-rl-row .meta .src { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
+.ck-rl-row .meta code { font-family: var(--font-mono); font-size: .8rem; background: none; padding: 0; color: var(--text-secondary); }
+.ck-rl-row .tot { font-family: var(--font-display); font-size: 1.55rem; color: var(--text-accent); font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right; }
+.ck-rl-row.new { animation: ck-fade var(--d2) var(--ease-out); }
+.ck-rl-empty { color: var(--text-secondary); padding: 1rem .75rem; }
+
+/* ── Files window ── */
+.ck-fl { position: relative; }
+.ck-fl-row { display: grid; grid-template-columns: 44px minmax(0,1fr) auto; align-items: center; gap: .8rem; padding: .5rem .4rem .5rem .6rem;
+             border-radius: 12px; cursor: pointer; transition: background-color var(--d1) var(--ease-out), transform var(--d1) var(--ease-out); }
+.ck-fl-row:hover { background: var(--plate); }
+.ck-fl-row:active { transform: scale(.99); }
+.ck-fl-pic { width: 44px; height: 44px; border-radius: 10px; background: var(--bg-raised); color: var(--text-secondary); overflow: hidden;
+             display: flex; align-items: center; justify-content: center; }
+.ck-fl-pic img { width: 100%; height: 100%; object-fit: cover; }
+.ck-fl-row .ck-name { font-family: var(--font-body); font-size: 1.02rem; }
+.ck-fl-row .ck-right .ck-icon-btn { width: 32px; height: 32px; color: var(--text-dim); }
+.ck-fl-empty { color: var(--text-secondary); padding: .5rem .6rem 1rem; line-height: 1.5; }
+.ck-fl-dupe { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: 0 .4rem .6rem; padding: .55rem .6rem .55rem .9rem; border-radius: 12px;
+              background: var(--plate); color: var(--text-primary); font-size: .95rem; }
+.ck-fl-dupe span { flex: 1; min-width: 12rem; }
+.ck-fl-drop { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; border-radius: 16px;
+              background: color-mix(in srgb, var(--bg-surface) 88%, transparent); box-shadow: inset 0 0 0 2px var(--accent);
+              color: var(--text-accent); font-size: 1.1rem; font-weight: 600; pointer-events: none; }
+
+/* ── File viewer: full screen ── */
+.ck-fv { position: fixed; inset: 0; z-index: 1200; display: flex; flex-direction: column; background: var(--bg-deep); font-family: var(--font-body);
+         animation: ck-fade var(--d2) var(--ease-out); }
+.ck-fv-bar { height: 56px; flex: none; display: flex; align-items: center; gap: .35rem; padding: 0 .75rem 0 .5rem; }
+.ck-fv-bar .nm { flex: 1; min-width: 0; color: var(--text-primary); font-size: 1.02rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: .35rem; }
+.ck-fv-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.ck-fv-doc { max-width: 72ch; margin: 0 auto; padding: 1rem 1.25rem 4rem; color: var(--text-primary); font-size: 1.02rem; line-height: 1.65; }
+.ck-fv-doc h1, .ck-fv-doc h2 { font-family: var(--font-display); color: var(--text-accent); letter-spacing: .03em; margin: .4em 0 .5em; }
+.ck-fv-doc h1 { font-size: 1.6rem; } .ck-fv-doc h2 { font-size: 1.3rem; }
+.ck-fv-doc ul { padding-left: 1.3em; }
+.ck-fv-doc pre { margin: 0; font-family: var(--font-mono); font-size: .88rem; white-space: pre-wrap; color: var(--text-primary); }
+.ck-fv-img { height: 100%; display: flex; align-items: center; justify-content: center; padding: 0 1rem 1rem; }
+.ck-fv-img img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+.ck-fv-edit { display: block; width: 100%; min-height: 60vh; border: 0; outline: none; resize: vertical; padding: 1rem 1.1rem; border-radius: 14px;
+              background: var(--bg-input); color: var(--text-primary); font-family: var(--font-body); font-size: 1rem; line-height: 1.6; }
+.ck-fv-edit.mono { font-family: var(--font-mono); font-size: .9rem; }
+.ck-fv-edit:focus { box-shadow: 0 0 0 1px var(--border-bright); }
+.ck-fv-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: .5rem; padding: .6rem 1.25rem calc(.9rem + env(safe-area-inset-bottom)); }
+.ck-fv-foot .hint { margin-right: auto; color: var(--text-secondary); font-size: .92rem; }
+
+/* Delete stays neutral until pointed at (menu rows already do this). */
+.ck-ghost.quiet-danger:hover { color: var(--danger); }
+.ck-dlg .ck-field.mono input { font-family: var(--font-mono); }
+.ck-hint { color: var(--text-dim); font-size: .88rem; padding: .35rem 1rem 0; line-height: 1.45; margin: 0; }
+.mdlg .ck-lbl { padding-top: .6rem; }
+.mdlg .ck-field { height: 40px; margin: 0 .5rem; }
+.mdlg .ck-err { padding: .4rem 1rem 0; }
+
+@media (max-width: 600px) {
+  .ck-sb .save.ok { display: none; }
+  .ck-sb .nm { font-size: 1.1rem; }
+  .ck-dt { left: 8px; top: auto; bottom: calc(8px + env(safe-area-inset-bottom)); width: min(calc(100vw - 16px), 360px); padding: .6rem .75rem .75rem;
+           animation-name: ck-dt-up; }
+  .ck-dt-grip { margin-left: -.75rem; margin-right: -.75rem; }
+  @keyframes ck-dt-up { from { transform: translateY(12px); opacity: 0; } }
+  .ck-dt-dice { grid-template-columns: repeat(5, 1fr); }
+  .ck-die { height: 52px; }
+  .ck-roll { top: 34%; }
+  .ck-fv-doc { padding: .5rem 1rem 4rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ck-dt, .ck-roll, .ck-fv, .ck-rl-row.new { animation: none !important; }
+  .ck-rl, .ck-rl.open { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<header class="ck-sb ck" id="bar"></header>
+<main class="ck-sb-sheet"><img id="sheet" alt="The character sheet (from the game bundle)"></main>
+<div id="dice"></div>
+<div id="result"></div>
+<aside class="ck-rl ck" id="log" aria-label="Roll log"></aside>
+<div id="files"></div>
+<div id="viewer"></div>
+<div id="macro"></div>
+<input type="file" id="pick" hidden>
+
+<script type="module">
+import { applyTheme } from '../../frontend/src/theme.js';
+import { ICON_SVG } from '../world/icons.js';
+import { DIE_SVG } from './dice.js';
+import { CHAR, DICE, MACROS, ROLLS, FILES, KIND, HELP } from './data.js';
+
+const qs = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const real = (n, s) => (ICON_SVG[n] || ICON_SVG.FileIcon).replaceAll('__S__', s);
+const die = (d, px) => { const k = 'D' + d.slice(1) + 'Icon'; return DIE_SVG[k] ? DIE_SVG[k].replaceAll('__S__', px + 'px') : esc(d); };
+const clone = o => JSON.parse(JSON.stringify(o));
+const phone = () => matchMedia('(max-width: 600px)').matches;
+const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const now = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+let S;
+function reset() {
+  S = { pos: savedPos(), dice: false, tab: 'dice', pool: {}, mod: 0, log: false, help: false, cmd: '', cmdErr: '', files: false, dupe: null, drag: false,
+        viewer: null, editing: false, draft: '', warn: false, macro: null, result: null, save: 'saved',
+        macros: clone(MACROS), rolls: clone(ROLLS), list: clone(FILES), fresh: null };
+}
+
+/* ── Bar ── */
+function renderBar() {
+  const save = S.save === 'saving' ? `<span class="save">Saving…</span>`
+    : S.save === 'error' ? `<span class="save err">${real('WarnIcon', 14)}Couldn't save<button type="button" id="retry">Try again</button></span>`
+    : `<span class="save ok">${real('CheckIcon', 13)}Saved</span>`;
+  $('bar').innerHTML = `
+    <button type="button" class="ck-icon-btn" id="back" aria-label="Back to characters" title="Back to characters">${real('ChevronLeftIcon', 18)}</button>
+    <div class="who"><div class="nm">${esc(CHAR.name)}</div>${CHAR.campaign ? `<div class="camp">${real('SwordsIcon', 13)}${esc(CHAR.campaign)}</div>` : ''}</div>
+    ${save}
+    <button type="button" class="ck-icon-btn" id="t-dice" aria-pressed="${S.dice}" aria-label="Dice" title="Dice">${real('DiceIcon', 18)}</button>
+    <button type="button" class="ck-icon-btn" id="t-log" aria-pressed="${S.log}" aria-label="Roll log" title="Roll log">${real('LogIcon', 18)}</button>
+    <button type="button" class="ck-icon-btn" id="t-files" aria-label="Files" title="Files">${real('FileIcon', 18)}</button>`;
+}
+
+/* ── Dice tray ── */
+const poolText = () => {
+  const parts = DICE.filter(d => S.pool[d]).map(d => `${S.pool[d]}${d}`);
+  if (!parts.length) return '';
+  return parts.join(' + ') + (S.mod ? (S.mod > 0 ? ` + ${S.mod}` : ` − ${-S.mod}`) : '');
+};
+// Where the tray was left, kept in this browser (the app would keep it per user).
+function savedPos() { try { return JSON.parse(localStorage.getItem('ck-dice-pos')) || null; } catch { return null; } }
+function clampPos(x, y, el) {
+  const w = el.offsetWidth, h = el.offsetHeight, m = 8, top = 56 + 4;   // stay under the top bar
+  return { x: Math.round(Math.min(Math.max(m, x), innerWidth - w - m)), y: Math.round(Math.min(Math.max(top, y), innerHeight - h - m)) };
+}
+function placeDice() {
+  const el = document.querySelector('.ck-dt'); if (!el || !S.pos) return;
+  const p = clampPos(S.pos.x, S.pos.y, el);
+  Object.assign(el.style, { left: p.x + 'px', top: p.y + 'px', right: 'auto', bottom: 'auto' });
+}
+function renderDice() {
+  if (!S.dice) { $('dice').innerHTML = ''; return; }
+  const tabs = `<span class="ck-seg" role="tablist"><button role="tab" data-tab="dice" aria-pressed="${S.tab === 'dice'}" aria-selected="${S.tab === 'dice'}">Dice</button><button role="tab" data-tab="macros" aria-pressed="${S.tab === 'macros'}" aria-selected="${S.tab === 'macros'}">Macros</button></span>`;
+  let body;
+  if (S.tab === 'dice') {
+    const pt = poolText();
+    body = `<div class="ck-dt-dice">${DICE.map(d => `<button type="button" class="ck-die${S.pool[d] ? ' on' : ''}" data-die="${d}" aria-label="Add a ${d}" title="${d}">${die(d, 30)}${S.pool[d] ? `<span class="n">${S.pool[d]}</span>` : ''}</button>`).join('')}</div>
+      <div class="ck-dt-mod"><span class="l">Modifier</span>
+        <button type="button" class="ck-icon-btn" data-mod="-1" aria-label="Lower the modifier">−</button><span class="v">${S.mod > 0 ? '+' + S.mod : S.mod}</span>
+        <button type="button" class="ck-icon-btn" data-mod="1" aria-label="Raise the modifier">+</button></div>
+      <div class="ck-dt-pool">${pt ? `<code>${esc(pt)}</code>` : 'Tap dice to add them'}</div>
+      <div class="ck-dt-act">${pt ? `<button type="button" class="ck-ghost" id="clear">Clear</button>` : ''}
+        <button type="button" class="ck-primary" id="roll" ${pt ? '' : 'disabled'}>Roll</button></div>`;
+  } else {
+    body = (S.macros.length
+      ? `<div class="ck-dt-ms">${S.macros.map(m => `<div class="ck-dt-m"><button type="button" class="go" data-run="${m.id}" title="Roll ${esc(m.name)}"><span class="t">${esc(m.name)}</span><code>${esc(m.notation)}</code></button>
+          <button type="button" class="ck-icon-btn" data-edit="${m.id}" aria-label="Edit ${esc(m.name)}" title="Edit">${real('PencilIcon', 14)}</button></div>`).join('')}</div>`
+      : `<p class="ck-dt-empty">No macros yet. A macro is a roll you use often, like a weapon attack.</p>`)
+      + `<button type="button" class="ck-ghost new" id="m-new">${real('PlusIcon', 14)}New macro</button>`;
+  }
+  $('dice').innerHTML = `<div class="ck-dt ck" role="dialog" aria-label="Dice">
+    <div class="ck-dt-grip" data-grab tabindex="0" role="button" aria-label="Move the dice tray. Arrow keys move it." title="Drag to move"></div>
+    <div class="ck-dt-h" data-grab>${tabs}<button type="button" class="ck-icon-btn" id="dice-x" aria-label="Close dice" title="Close">${real('XIcon', 16)}</button></div>${body}</div>`;
+  placeDice();
+}
+
+/* ── Moving the tray: drag the grip or the header (not its buttons) ── */
+let drag = null;
+document.addEventListener('pointerdown', e => {
+  const g = e.target.closest('[data-grab]');
+  if (!g || e.target.closest('button:not([data-grab])') || e.button > 0) return;
+  const el = g.closest('.ck-dt'), r = el.getBoundingClientRect();
+  e.preventDefault();   // no text selection or native drag, which would cancel ours
+  drag = { el, dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId, moved: false, sx: e.clientX, sy: e.clientY };
+  g.setPointerCapture(e.pointerId);
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;   // a tap is not a drag
+  drag.moved = true; drag.el.classList.add('moving');
+  const p = clampPos(e.clientX - drag.dx, e.clientY - drag.dy, drag.el);
+  Object.assign(drag.el.style, { left: p.x + 'px', top: p.y + 'px', right: 'auto', bottom: 'auto' });
+  S.pos = p;
+});
+const endDrag = e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  drag.el.classList.remove('moving');
+  if (drag.moved) localStorage.setItem('ck-dice-pos', JSON.stringify(S.pos));
+  drag = null;
+};
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
+document.addEventListener('keydown', e => {
+  if (!e.target.matches?.('.ck-dt-grip')) return;
+  const step = e.shiftKey ? 48 : 16, k = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+  if (!k) return;
+  e.preventDefault();
+  const el = e.target.closest('.ck-dt'), r = el.getBoundingClientRect();
+  S.pos = clampPos(r.left + k[0], r.top + k[1], el); placeDice();
+  localStorage.setItem('ck-dice-pos', JSON.stringify(S.pos));
+});
+// Keep it on screen when the window shrinks.
+addEventListener('resize', () => { if (S.pos) placeDice(); });
+
+/* ── Rolling (the mock rolls simple notation itself) ── */
+const rnd = n => 1 + Math.floor(Math.random() * n);
+function rollTerms(terms, mod) {
+  const dice = {};
+  let total = mod;
+  for (const [n, d] of terms) { const f = +d.slice(1); for (let i = 0; i < n; i++) { const v = rnd(f); (dice[d] ||= []).push(v); total += v; } }
+  return { dice, modifier: mod, total };
+}
+function parse(notation) {
+  const s = notation.replace(/\s+/g, '').toLowerCase();
+  if (!/^[0-9d+\-khlrxocsfmina<>=\/!]+$/.test(s) || !/\d*d\d+/.test(s)) return null;
+  const terms = []; let mod = 0;
+  for (const m of s.matchAll(/([+-]?)(\d*)d(\d+)|([+-])(\d+)(?!d)/g)) {
+    if (m[3]) terms.push([+(m[2] || 1), 'd' + m[3]]); else mod += (m[4] === '-' ? -1 : 1) * +m[5];
+  }
+  return terms.length ? { terms, mod } : null;
+}
+let resultTimer;
+function showResult(r, label) {
+  S.result = { ...r, label };
+  renderResult(); clearTimeout(resultTimer);
+  resultTimer = setTimeout(() => { S.result = null; renderResult(); }, 5000);
+}
+function logRoll(r, source) { S.rolls.unshift({ id: 'r' + Date.now(), ...r, source, time: now() }); S.fresh = S.rolls[0].id; renderLog(); }
+function diceLine(r, px = 16) {
+  return `<div class="ck-dice">${Object.entries(r.dice).sort((a, b) => +a[0].slice(1) - +b[0].slice(1))
+    .map(([d, v]) => `<span title="${d}">${die(d, px)}${v.join(', ')}</span>`).join('')}${r.modifier ? `<span>${r.modifier > 0 ? '+' : '−'}${Math.abs(r.modifier)}</span>` : ''}</div>`;
+}
+function renderResult() {
+  $('result').innerHTML = S.result ? `<div class="ck-roll ck" role="status" id="res" title="Click to dismiss">
+    ${S.result.label ? `<div class="lbl">${esc(S.result.label)}</div>` : ''}<div class="tot">${S.result.total}</div>${diceLine(S.result)}</div>` : '';
+}
+
+/* ── Roll log ── */
+function renderLog() {
+  const src = r => !r.source || r.source === 'tray' ? '' : /\dd\d/i.test(r.source) ? `<code>${esc(r.source)}</code>` : `<span class="src">${esc(r.source)}</span>`;
+  const help = S.help ? `<div class="ck-rl-help" id="help"><div class="top">Type dice like <b>2d6+3</b>. Tap an example to use it.</div>
+    ${HELP.map(([h, rows]) => `<h3>${esc(h)}</h3>${rows.map(([l, ex]) => `<button type="button" data-ex="${esc(ex)}">${esc(l)}<code>${esc(ex)}</code></button>`).join('')}`).join('')}</div>` : '';
+  $('log').className = 'ck-rl ck' + (S.log ? ' open' : '');
+  $('log').innerHTML = `
+    <div class="ck-dlg-h"><h2>Roll log</h2><button type="button" class="ck-icon-btn" id="log-x" aria-label="Close roll log" title="Close">${real('XIcon', 18)}</button></div>
+    <div class="ck-rl-cmd"><div class="ck-field"><input id="cmd" value="${esc(S.cmd)}" placeholder="Roll anything, like 4d6kh3" aria-label="Dice to roll" spellcheck="false" autocomplete="off" autocapitalize="off">
+      <button type="button" class="ck-icon-btn" id="help-t" aria-expanded="${S.help}" aria-label="How to write dice" title="How to write dice">${real('InfoIcon', 15)}</button></div>
+      <button type="button" class="ck-primary" id="cmd-go" ${S.cmd.trim() ? '' : 'disabled'}>Roll</button></div>
+    ${S.cmdErr ? `<div class="ck-err">${esc(S.cmdErr)}</div>` : ''}${help}
+    <div class="ck-rl-list">${S.rolls.length ? S.rolls.map(r => `<div class="ck-rl-row${r.id === S.fresh ? ' new' : ''}"><div class="l">${diceLine(r, 15)}
+      <div class="meta">${src(r)}<span>${esc(r.time)}</span></div></div><div class="tot">${r.total}</div></div>`).join('') : '<p class="ck-rl-empty">No rolls yet.</p>'}</div>`;
+  S.fresh = null;
+}
+
+/* ── Files window ── */
+function fileRow(f) {
+  const img = /^(jpe?g|png|webp|gif)$/.test(f.ext);
+  return `<div class="ck-fl-row" role="button" tabindex="0" data-open="${f.key}" aria-label="Open ${esc(f.name)}">
+    <div class="ck-fl-pic" aria-hidden="true">${img ? `<img src="${esc(f.url)}" alt="">` : real('FileIcon', 20)}</div>
+    <div style="min-width:0"><div class="ck-name">${esc(f.name)}</div><div class="ck-meta"><span>${KIND[f.ext] || 'File'}</span><span>${size(f.size)}</span></div></div>
+    <div class="ck-right"><button type="button" class="ck-icon-btn" data-fmenu="${f.key}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(f.name)}">${real('DotsIcon', 16)}</button></div>
+  </div>`;
+}
+function renderFiles() {
+  if (!S.files) { $('files').innerHTML = ''; return; }
+  const had = document.activeElement?.closest?.('#files') ? document.activeElement.id : null;
+  $('files').innerHTML = `<div class="ck-scrim" data-fscrim></div>
+    <div class="ck-dlg md ck" role="dialog" aria-modal="true" aria-labelledby="fl-t" id="fl-dlg">
+      <div class="ck-dlg-h"><h2 id="fl-t">Files<span class="sub">${esc(CHAR.name)}</span></h2><button type="button" class="ck-icon-btn" id="files-x" aria-label="Close" title="Close">${real('XIcon', 18)}</button></div>
+      <div class="ck-dlg-b ck-fl">
+        ${S.dupe ? `<div class="ck-fl-dupe" role="alert"><span>You already have ${esc(S.dupe.name)}.</span><button type="button" class="ck-ghost" id="dupe-skip">Skip</button><button type="button" class="ck-ghost" id="dupe-add">Add it again</button></div>` : ''}
+        ${S.list.length ? `<div class="ck-rows">${S.list.map(fileRow).join('')}</div>` : `<p class="ck-fl-empty">No files yet. Add handouts, maps, backstory or session notes.</p>`}
+      </div>
+      <div class="ck-dlg-f"><span class="hint">Drop files here. PDF, Word, Excel, text or images, up to 25 MB.</span>
+        <button type="button" class="ck-primary" id="add-file">${real('PlusIcon', 15)}Add file</button></div>
+      ${S.drag ? '<div class="ck-fl-drop">Drop to add</div>' : ''}
+    </div>`;
+  (had && $(had) ? $(had) : $('files-x')).focus({ preventScroll: true });
+}
+
+/* ── File viewer ── */
+function md(text) {
+  // Just enough Markdown for the sample file.
+  return text.split(/\n\n+/).map(b => {
+    const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>');
+    if (/^# /.test(b)) return `<h1>${inline(b.slice(2))}</h1>`;
+    if (/^## /.test(b)) return `<h2>${inline(b.slice(3))}</h2>`;
+    if (/^- /m.test(b)) return `<ul>${b.trim().split('\n').map(l => `<li>${inline(l.replace(/^- /, ''))}</li>`).join('')}</ul>`;
+    return `<p>${inline(b)}</p>`;
+  }).join('');
+}
+function renderViewer() {
+  const f = S.viewer && S.list.find(x => x.key === S.viewer);
+  if (!f) { $('viewer').innerHTML = ''; return; }
+  const text = 'text' in f, img = /^(jpe?g|png|webp|gif)$/.test(f.ext);
+  const body = S.editing
+    ? `<div class="ck-fv-doc"><textarea class="ck-fv-edit${f.ext === 'csv' ? ' mono' : ''}" id="fv-text" aria-label="Edit ${esc(f.name)}" spellcheck="false">${esc(S.draft)}</textarea></div>`
+    : img ? `<div class="ck-fv-img"><img src="${esc(f.url)}" alt="${esc(f.name)}"></div>`
+    : f.ext === 'md' ? `<div class="ck-fv-doc">${md(f.text)}</div>`
+    : `<div class="ck-fv-doc"><pre>${esc(f.text)}</pre></div>`;
+  $('viewer').innerHTML = `<div class="ck-fv ck" role="dialog" aria-modal="true" aria-label="${esc(f.name)}">
+    <div class="ck-fv-bar">
+      <button type="button" class="ck-ghost" id="fv-back" style="padding-left:.5rem">${real('ChevronLeftIcon', 16)}Files</button>
+      <div class="nm">${esc(f.name)}</div>
+      ${text && !S.editing ? `<button type="button" class="ck-ghost" id="fv-edit">${real('PencilIcon', 14)}Edit</button>` : ''}
+      ${!S.editing ? `<button type="button" class="ck-icon-btn" id="fv-dl" aria-label="Download" title="Download">${real('DownloadIcon', 17)}</button>` : ''}
+      <button type="button" class="ck-icon-btn" id="fv-x" aria-label="Close" title="Close">${real('XIcon', 18)}</button>
+    </div>
+    <div class="ck-fv-body">${body}</div>
+    ${S.editing ? `<div class="ck-fv-foot">${S.warn ? '<span class="hint">You have changes here. Use Cancel to drop them.</span>' : ''}
+      <button type="button" class="ck-ghost" id="fv-cancel">Cancel</button><button type="button" class="ck-primary" id="fv-save">Save</button></div>` : ''}
+  </div>`;
+  if (S.editing) { const t = $('fv-text'); t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
+  else $('fv-back').focus({ preventScroll: true });
+}
+const editDirty = () => { const f = S.list.find(x => x.key === S.viewer); return S.editing && f && S.draft !== f.text; };
+function closeViewer(force) {
+  if (S.editing) {
+    if (!force && editDirty()) { S.warn = true; return renderViewer(); }
+    S.editing = false; S.warn = false; return renderViewer();
+  }
+  S.viewer = null; renderViewer();
+  document.querySelector('.ck-fl-row')?.focus();
+}
+
+/* ── Macro window ── */
+function renderMacro() {
+  const m = S.macro;
+  if (!m) { $('macro').innerHTML = ''; return; }
+  const ok = m.name.trim() && m.notation.trim();
+  $('macro').innerHTML = `<div class="ck-scrim" style="z-index:1300" data-mscrim></div>
+    <div class="ck-dlg sm ck mdlg" role="dialog" aria-modal="true" aria-labelledby="mc-t" style="z-index:1301">
+      <div class="ck-dlg-h"><h2 id="mc-t">${m.id ? 'Edit macro' : 'New macro'}</h2><button type="button" class="ck-icon-btn" id="mc-x" aria-label="Close" title="Close">${real('XIcon', 18)}</button></div>
+      <div class="ck-dlg-b">
+        <label class="ck-lbl" for="mc-name">Name</label>
+        <div class="ck-field"><input id="mc-name" autocomplete="off" placeholder="Like Sword attack" value="${esc(m.name)}"></div>
+        <label class="ck-lbl" for="mc-not">Dice to roll</label>
+        <div class="ck-field mono"><input id="mc-not" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="1d8+1d6" value="${esc(m.notation)}"></div>
+        ${m.err ? `<p class="ck-err">${esc(m.err)}</p>` : '<p class="ck-hint">Any roll the roll log understands, like 2d6+3.</p>'}
+      </div>
+      <div class="ck-dlg-f">
+        ${m.warn ? '<span class="hint">You have changes here. Use Cancel to drop them.</span>' : ''}
+        ${m.id && !m.warn ? `<button type="button" class="ck-ghost quiet-danger" id="mc-del" style="margin-right:auto">${real('TrashIcon', 14)}Delete</button>` : ''}
+        <button type="button" class="ck-ghost" id="mc-cancel">Cancel</button>
+        <button type="button" class="ck-primary" id="mc-save" ${ok ? '' : 'disabled'}>Save</button>
+      </div>
+    </div>`;
+}
+function openMacro(m) {
+  S.macro = m ? { id: m.id, name: m.name, notation: m.notation, orig: m.name + '|' + m.notation } : { id: null, name: '', notation: '', orig: '|' };
+  renderMacro(); $('mc-name').focus(); $('mc-name').select();
+}
+function closeMacro(force) {
+  const m = S.macro; if (!m) return;
+  if (!force && (m.name + '|' + m.notation) !== m.orig) { m.warn = true; return renderMacro(); }
+  S.macro = null; renderMacro();
+}
+function saveMacro() {
+  const m = S.macro;
+  if (!parse(m.notation)) { m.err = "That isn't a roll. Try something like 1d8+1d6."; renderMacro(); $('mc-not').focus(); return; }
+  if (m.id) Object.assign(S.macros.find(x => x.id === m.id), { name: m.name.trim(), notation: m.notation.trim() });
+  else S.macros.push({ id: 'm' + Date.now(), name: m.name.trim(), notation: m.notation.trim() });
+  S.macro = null; renderMacro(); renderDice(); note(m.id ? 'Macro saved' : `Added ${m.name.trim()}`);
+}
+
+/* ── Menu + note (same as the other mocks) ── */
+let openMenu = null;
+function closeMenu(focus) { if (!openMenu) return; openMenu.el.remove(); openMenu.btn.setAttribute('aria-expanded', 'false'); if (focus) openMenu.btn.focus(); openMenu = null; }
+function showMenu(btn, items, onPick) {
+  closeMenu();
+  const el = document.createElement('div'); el.className = 'ck-menu'; el.setAttribute('role', 'menu');
+  el.innerHTML = items.map(it => it === '-' ? '<hr>' : `<button role="menuitem" class="${it.danger ? 'danger' : ''}" data-k="${it.k}">${real(it.i, 15)}${esc(it.label)}</button>`).join('');
+  document.body.appendChild(el);
+  const r = btn.getBoundingClientRect(), m = el.getBoundingClientRect(), below = r.bottom + 6 + m.height < innerHeight;
+  el.style.top = (below ? r.bottom + 6 : r.top - 6 - m.height) + 'px';
+  el.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
+  btn.setAttribute('aria-expanded', 'true');
+  openMenu = { el, btn, at: Date.now() }; el.querySelector('button')?.focus({ preventScroll: true });
+  el.addEventListener('click', e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k) { closeMenu(true); onPick(k); } });
+}
+document.addEventListener('pointerdown', e => { if (openMenu && !openMenu.el.contains(e.target) && !openMenu.btn.contains(e.target)) closeMenu(); });
+document.addEventListener('scroll', () => { if (openMenu && Date.now() - openMenu.at > 250) closeMenu(); }, { capture: true, passive: true });
+let noteTimer;
+function note(text, undo) {
+  document.querySelector('.ck-note')?.remove(); clearTimeout(noteTimer);
+  const n = document.createElement('div'); n.className = 'ck-note'; n.setAttribute('role', 'status'); n.style.zIndex = 3100;
+  n.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  document.body.appendChild(n);
+  if (undo) n.querySelector('button').onclick = () => { n.remove(); undo(); };
+  noteTimer = setTimeout(() => n.remove(), undo ? 5000 : Math.max(2200, text.length / 17 * 1000));
+}
+
+/* ── Files: adding, deleting ── */
+function addFile(file) {
+  const ext = (file.name.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
+  if (!KIND[ext]) { note(`${ext ? '.' + ext : 'That'} files can't be added here.`); return; }
+  if (file.size > 25 * 1048576) { note('That file is over 25 MB.'); return; }
+  if (S.list.some(f => f.name === file.name) && !S.dupe) { S.dupe = file; return renderFiles(); }
+  S.dupe = null;
+  const f = { key: 'f' + Date.now(), name: file.name, ext, size: file.size };
+  if (/^(jpe?g|png|webp|gif)$/.test(ext)) f.url = URL.createObjectURL(file);
+  S.list.push(f); renderFiles(); note(`Added ${file.name}`);
+}
+function removeFile(f) {
+  const at = S.list.indexOf(f);
+  S.list.splice(at, 1); renderFiles();
+  note(`Deleted ${f.name}`, () => { S.list.splice(at, 0, f); renderFiles(); });
+}
+
+/* ── Events ── */
+document.addEventListener('click', e => {
+  const t = e.target;
+  const hit = sel => t.closest(sel);
+  if (hit('#back')) return note('Back to Characters');
+  if (hit('#retry')) { S.save = 'saved'; return renderBar(); }
+  if (hit('#t-dice')) { S.dice = !S.dice; renderBar(); return renderDice(); }
+  if (hit('#dice-x')) { S.dice = false; renderBar(); renderDice(); return $('t-dice').focus(); }
+  if (hit('#t-log')) { S.log = !S.log; renderBar(); renderLog(); if (S.log) $('cmd').focus({ preventScroll: true }); return; }
+  if (hit('#log-x')) { S.log = false; renderBar(); renderLog(); return $('t-log').focus(); }
+  if (hit('#t-files')) { S.files = true; return renderFiles(); }
+  if (hit('[data-tab]')) { S.tab = hit('[data-tab]').dataset.tab; return renderDice(); }
+  const d = hit('[data-die]'); if (d) { S.pool[d.dataset.die] = (S.pool[d.dataset.die] || 0) + 1; return renderDice(); }
+  const md_ = hit('[data-mod]'); if (md_) { S.mod += +md_.dataset.mod; return renderDice(); }
+  if (hit('#clear')) { S.pool = {}; S.mod = 0; return renderDice(); }
+  if (hit('#roll')) {
+    const r = rollTerms(DICE.filter(x => S.pool[x]).map(x => [S.pool[x], x]), S.mod);
+    showResult(r, ''); logRoll(r, ''); return;
+  }
+  const run = hit('[data-run]'); if (run) { const m = S.macros.find(x => x.id === run.dataset.run); const p = parse(m.notation); const r = rollTerms(p.terms, p.mod); showResult(r, m.name); logRoll(r, m.name); return; }
+  const ed = hit('[data-edit]'); if (ed) return openMacro(S.macros.find(x => x.id === ed.dataset.edit));
+  if (hit('#m-new')) return openMacro(null);
+  if (hit('#mc-x') || hit('[data-mscrim]')) return closeMacro();
+  if (hit('#mc-cancel')) return closeMacro(true);
+  if (hit('#mc-save')) return saveMacro();
+  if (hit('#mc-del')) {
+    const m = S.macros.find(x => x.id === S.macro.id), at = S.macros.indexOf(m);
+    S.macros.splice(at, 1); S.macro = null; renderMacro(); renderDice();
+    return note(`Deleted ${m.name}`, () => { S.macros.splice(at, 0, m); renderDice(); });
+  }
+  if (hit('#res')) { S.result = null; return renderResult(); }
+  if (hit('#help-t')) { S.help = !S.help; renderLog(); return; }
+  const ex = hit('[data-ex]'); if (ex) { S.cmd = ex.dataset.ex; S.help = false; S.cmdErr = ''; renderLog(); $('cmd').focus(); return; }
+  if (hit('#cmd-go')) return runCmd();
+  if (hit('#files-x') || hit('[data-fscrim]')) { S.files = false; S.dupe = null; renderFiles(); return $('t-files').focus(); }
+  if (hit('#add-file')) return $('pick').click();
+  if (hit('#dupe-skip')) { S.dupe = null; return renderFiles(); }
+  if (hit('#dupe-add')) { const f = S.dupe; S.dupe = null; S.list.push({ key: 'f' + Date.now(), name: f.name, ext: (f.name.split('.').pop() || '').toLowerCase(), size: f.size }); renderFiles(); return note(`Added ${f.name}`); }
+  const fm = hit('[data-fmenu]');
+  if (fm) {
+    e.stopPropagation(); if (openMenu?.btn === fm) return closeMenu();
+    const f = S.list.find(x => x.key === fm.dataset.fmenu);
+    return showMenu(fm, [{ k: 'open', label: 'Open', i: 'EyeIcon' }, { k: 'dl', label: 'Download', i: 'DownloadIcon' }, '-', { k: 'del', label: 'Delete', i: 'TrashIcon', danger: true }],
+      k => { if (k === 'open') { S.viewer = f.key; renderViewer(); } if (k === 'dl') note(`Downloading ${f.name}`); if (k === 'del') removeFile(f); });
+  }
+  const op = hit('[data-open]'); if (op && !hit('.ck-right')) { S.viewer = op.dataset.open; S.editing = false; return renderViewer(); }
+  if (hit('#fv-back') || hit('#fv-x')) return closeViewer();
+  if (hit('#fv-dl')) return note('Downloading');
+  if (hit('#fv-edit')) { S.editing = true; S.warn = false; S.draft = S.list.find(x => x.key === S.viewer).text; return renderViewer(); }
+  if (hit('#fv-cancel')) return closeViewer(true);
+  if (hit('#fv-save')) { S.list.find(x => x.key === S.viewer).text = S.draft; S.editing = false; renderViewer(); return note('Saved'); }
+});
+function runCmd() {
+  const v = S.cmd.trim(); if (!v) return;
+  const p = parse(v);
+  if (!p) { S.cmdErr = "That isn't a roll. Try 2d6+3, or tap ⓘ for more."; renderLog(); return $('cmd').focus(); }
+  const r = rollTerms(p.terms, p.mod); S.cmd = ''; S.cmdErr = '';
+  showResult(r, v); logRoll(r, v); $('cmd').focus();
+}
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'cmd') { S.cmd = t.value; S.cmdErr = ''; $('cmd-go').disabled = !t.value.trim(); document.querySelector('.ck-rl .ck-err')?.remove(); }
+  if (t.id === 'mc-name' || t.id === 'mc-not') {
+    S.macro[t.id === 'mc-name' ? 'name' : 'notation'] = t.value; S.macro.err = ''; S.macro.warn = false;
+    $('mc-save').disabled = !(S.macro.name.trim() && S.macro.notation.trim());
+  }
+  if (t.id === 'fv-text') { S.draft = t.value; if (S.warn) { S.warn = false; document.querySelector('.ck-fv-foot .hint')?.remove(); } }
+});
+$('pick').addEventListener('change', e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) addFile(f); });
+document.addEventListener('dragover', e => { if (!S.files) return; e.preventDefault(); if (!S.drag) { S.drag = true; renderFiles(); } });
+document.addEventListener('dragleave', e => { if (S.drag && !e.relatedTarget) { S.drag = false; renderFiles(); } });
+document.addEventListener('drop', e => { if (!S.files) return; e.preventDefault(); S.drag = false; const f = e.dataTransfer.files?.[0]; renderFiles(); if (f) addFile(f); });
+addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    if (e.target.id === 'cmd') return runCmd();
+    if (e.target.matches('#mc-name, #mc-not') && !$('mc-save').disabled) return saveMacro();
+    if (e.target.matches('[data-open]')) return e.target.click();
+  }
+  if (e.key !== 'Escape') {
+    if (openMenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault(); const b = [...openMenu.el.querySelectorAll('button')];
+      const i = b.indexOf(document.activeElement); b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus();
+    }
+    return;
+  }
+  // Esc closes from the inside out.
+  e.preventDefault();
+  if (openMenu) return closeMenu(true);
+  if (S.macro) return closeMacro();
+  if (S.viewer) return closeViewer();
+  if (S.files) { S.files = false; S.dupe = null; renderFiles(); return $('t-files').focus(); }
+  if (S.help) { S.help = false; renderLog(); return $('cmd').focus(); }
+  if (S.log) { S.log = false; renderBar(); renderLog(); return $('t-log').focus(); }
+  if (S.result) { S.result = null; return renderResult(); }
+  if (S.dice) { S.dice = false; renderBar(); renderDice(); return $('t-dice').focus(); }
+}, true);
+
+/* ── States ── */
+function setState(s) {
+  closeMenu(); reset(); clearTimeout(resultTimer);
+  document.querySelector('.ck-note')?.remove();
+  if (s === 'dice') { S.dice = true; S.pool = { d6: 1, d8: 1 }; }
+  if (s === 'macros') { S.dice = true; S.tab = 'macros'; }
+  if (s === 'log') { S.dice = !phone(); S.tab = 'macros'; S.log = true; }
+  if (s === 'files') S.files = true;
+  if (s === 'viewer') { S.files = true; S.viewer = 'f2'; }
+  $('sheet').src = phone() ? 'sheet-phone.png' : 'sheet-desk.png';
+  renderBar(); renderDice(); renderResult(); renderLog(); renderFiles(); renderViewer(); renderMacro();
+}
+let wasPhone = phone();
+addEventListener('resize', () => { if (phone() !== wasPhone) { wasPhone = phone(); $('sheet').src = phone() ? 'sheet-phone.png' : 'sheet-desk.png'; } });
+addEventListener('message', e => {
+  if (e.data?.theme) applyTheme(e.data.theme);
+  if (e.data?.state) setState(e.data.state);
+});
+applyTheme(qs.get('theme') || 'tavern');
+setState(qs.get('s') || 'sheet');
+</script>
+</body>
+</html>

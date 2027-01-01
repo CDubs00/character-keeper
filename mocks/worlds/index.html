@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keep mock: Worlds list v1 / v2</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 14px/1.4 system-ui, sans-serif; }
+  .tools { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem;
+           padding: .6rem 1rem; background: #1b1b1b; border-bottom: 1px solid #2a2a2a; }
+  .seg { display: inline-flex; flex-wrap: wrap; background: #262626; border-radius: 999px; padding: 2px; }
+  .seg button { border: 0; background: none; color: #bbb; padding: .3rem .8rem; border-radius: 999px; cursor: pointer; font: inherit; }
+  .seg button[aria-pressed="true"] { background: #444; color: #fff; }
+  select { background: #262626; color: #ddd; border: 0; border-radius: 999px; padding: .3rem .7rem; font: inherit; }
+  .counts { margin-left: auto; color: #999; font-variant-numeric: tabular-nums; }
+  .counts b { color: #eee; font-weight: 600; }
+  .stage { display: flex; gap: 1rem; padding: 1rem; justify-content: center; }
+  figure { margin: 0; flex: 1 1 0; min-width: 0; max-width: var(--maxw); }
+  figcaption { color: #999; margin-bottom: .4rem; }
+  .frame { position: relative; width: 100%; overflow: hidden; border-radius: 10px; background: #000; box-shadow: 0 0 0 1px #2a2a2a; }
+  iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; }
+  .note { color: #888; padding: 0 1rem; max-width: 1100px; margin: 0 auto; }
+</style>
+</head>
+<body>
+<div class="tools">
+  <span class="seg" id="view">
+    <button data-v="both" aria-pressed="true">Side by side</button>
+    <button data-v="v1">v1 today</button>
+    <button data-v="v2">v2 proposal</button>
+  </span>
+  <span class="seg" id="size">
+    <button data-s="desk" aria-pressed="true">Desktop 1440×900</button>
+    <button data-s="phone">Phone 390×844</button>
+  </span>
+  <span class="seg" id="state"></span>
+  <label>Theme <select id="theme"></select></label>
+  <span class="counts" id="counts" title="Visible words and controls on the page (ux-playbook checks.md §12). v1 was counted in the real app."></span>
+</div>
+<div class="stage" id="stage">
+  <figure id="f1"><figcaption>v1 — today (screenshots of the real app)</figcaption><div class="frame"><iframe id="v1" src="v1.html" title="v1"></iframe></div></figure>
+  <figure id="f2"><figcaption>v2 — proposal (clickable: rows, ⋯ menus, Archived, New world, Undo, Esc)</figcaption><div class="frame"><iframe id="v2" src="v2.html" title="v2"></iframe></div></figure>
+</div>
+<p class="note">Sample data is the same invented worlds as the test copy (three of yours, one shared with you by Rowan). v1 is screenshots of the real page; counts cover the whole page, with the New world form when it is open.</p>
+<script type="module">
+import { THEMES } from '../../frontend/src/theme.js';
+import { STATES, V1_ID } from './data.js';
+
+const SIZES = { desk: [1440, 900], phone: [390, 844] };
+let view = 'both', size = 'desk', state = 'list', v1counts = {};
+fetch('v1/counts.json').then(r => r.json()).then(j => { v1counts = j; count(); });
+
+const sel = document.getElementById('theme');
+sel.innerHTML = Object.entries(THEMES).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join('');
+sel.onchange = () => document.getElementById('v2').contentWindow.postMessage({ theme: sel.value }, '*');
+document.getElementById('state').innerHTML = STATES.map(([k, l]) => `<button data-st="${k}" aria-pressed="${k === state}">${l}</button>`).join('');
+
+function layout() {
+  const [w, h] = SIZES[size];
+  document.getElementById('f1').hidden = view === 'v2';
+  document.getElementById('f2').hidden = view === 'v1';
+  document.querySelectorAll('figure').forEach(f => f.style.setProperty('--maxw', w + 'px'));
+  for (const id of ['v1', 'v2']) {
+    const fr = document.getElementById(id), box = fr.parentElement;
+    const scale = Math.min(1, box.clientWidth / w);
+    fr.style.width = w + 'px'; fr.style.height = h + 'px';
+    fr.style.transform = `scale(${scale})`;
+    box.style.height = h * scale + 'px';
+  }
+}
+function press(groupId, attr, val) {
+  document.querySelectorAll(`#${groupId} button`).forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === val)));
+}
+const send = () => ['v1', 'v2'].forEach(id => document.getElementById(id).contentWindow.postMessage({ state }, '*'));
+document.getElementById('view').onclick = e => { const b = e.target.closest('button'); if (!b) return; view = b.dataset.v; press('view', 'v', view); layout(); };
+document.getElementById('state').onclick = e => { const b = e.target.closest('button'); if (!b) return; state = b.dataset.st; press('state', 'st', state); send(); setTimeout(count, 300); };
+document.getElementById('size').onclick = e => { const b = e.target.closest('button'); if (!b) return; size = b.dataset.s; press('size', 's', size); layout(); setTimeout(() => { send(); setTimeout(count, 300); }, 200); };
+addEventListener('resize', layout);
+
+function measure(doc) {
+  const win = doc.defaultView;
+  const visible = el => el.checkVisibility ? el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) : true;
+  let words = 0;
+  const root = doc.body; // v1 counted the whole page, form included
+  const tw = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (tw.nextNode()) {
+    const n = tw.currentNode, el = n.parentElement;
+    if (!el || el.closest('script,style') || !visible(el)) continue;
+    words += n.textContent.split(/\s+/).filter(t => /\w/.test(t)).length;
+  }
+  const controls = [...root.querySelectorAll('button, input:not([type=file]):not([type=checkbox]), textarea, select, a[data-go], [contenteditable=true]')]
+    .filter(el => visible(el) && el.getBoundingClientRect().width > 0).length;
+  return { words, controls };
+}
+function count() {
+  try {
+    const a = v1counts[`${size}-${V1_ID[state]}`] || {};
+    const b = measure(document.getElementById('v2').contentDocument);
+    document.getElementById('counts').innerHTML =
+      `Words <b>${a.words ?? '?'} → ${b.words}</b> &nbsp; Controls <b>${a.controls ?? '?'} → ${b.controls}</b>`;
+  } catch { /* frames not ready */ }
+}
+document.getElementById('v2').onload = () => setTimeout(count, 300);
+layout();
+</script>
+</body>
+</html>

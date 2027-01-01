@@ -1,79 +1,45 @@
 // frontend/src/components/shared/Worlds.jsx
 //
-// The Worlds landing page — the GM's entry into the world-building side of the
-// app ("Keep"). Reached from the user dropdown (GM-only) via the /worlds route.
+// The Worlds page: every world you own, the worlds other people shared with
+// you, and your archived ones. Reached from the account menu, route /worlds.
 //
-// This is deliberately a full PAGE, not a Modal like Campaigns. Worlds are the
-// root of a growing surface (lore categories, entries, sessions later), so they
-// need real page real estate a dialog can't give. It mirrors the visual grammar
-// of CampaignsModal — same eyebrow/heading, same card rows, same inline-create
-// panel, same archived-collapsible — but rebuilt as page markup so it doesn't
-// reach into CharacterList's module-private Modal/inputStyle helpers.
+// ux-playbook round (step 6): the page now uses the same pieces as the
+// Character List — the .ck-bar top bar, plain .ck-row rows, .ck-group headings
+// and the .ck-disclose fold — instead of its own inline-styled cards.
+//   • One filled button on the page: "New world". It opens a small window
+//     (Dialog) rather than pushing the list down with an inline panel.
+//   • Archive, Restore and Delete act at once and show a note with Undo for 5
+//     seconds; the server call is only made when the note goes (useUndoNote).
+//     No more window.confirm.
+//   • Someone else's world shows who owns it and your access in plain words.
 //
-// Everything here talks to the World CRUD endpoints through the api.js wrappers
-// (getWorlds / createWorld / updateWorld / deleteWorld / setWorldStatus). A
-// World today is owner-only: the GM who made it is the only one who sees it.
-// Members, packs, systemId, lore and the rest arrive in later steps; this page
-// is just create / rename / describe / archive / delete of the World record.
+// All server calls go through api.js: getWorlds / createWorld / setWorldStatus /
+// deleteWorld / uploadWorldBackdrop. Settings opens the shared World settings
+// window at General.
 
 import React, { useState, useEffect, useRef } from 'react';
 import ActionMenu from './ActionMenu';
+import Dialog from './Dialog';
 import WorldSettingsModal from './WorldSettingsModal';
+import useUndoNote from './useUndoNote';
+import {
+  BoxIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, GearIcon, ImageIcon,
+  PlusIcon, RefreshIcon, TrashIcon, UserIcon, UsersIcon,
+} from './Icons';
 import { api } from '../../api';
 
-// Local style constants mirroring CharacterList's inputStyle. Kept local rather
-// than imported because inputStyle is module-private to CharacterList; copying
-// the handful of lines is cheaper and lower-risk than refactoring it into a
-// shared module (which would mean editing CharacterList).
-const inputStyle = {
-  width: '100%',
-  background: 'var(--bg-input)',
-  border: '1px solid var(--border)',
-  borderRadius: '2px',
-  padding: '0.4rem 0.6rem',
-  color: 'var(--text-primary)',
-  fontFamily: 'var(--font-body)',
-  fontSize: '0.95rem',
-  outline: 'none',
-};
-
-const labelStyle = {
-  fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)',
-  display: 'block', marginBottom: '0.25rem', letterSpacing: '0.05em',
-};
+// Your access in someone else's world, in plain words. Matches the tier names
+// in World settings → Members. (The server's tiers are read / propose / coGM.)
+const ROLE_LABEL = { read: 'Can read', propose: 'Can suggest', coGM: 'Co-GM' };
 
 export default function Worlds({ user, onBack, onOpenWorld }) {
-  const [worlds,   setWorlds]   = useState([]);
-  const [loading,  setLoading]  = useState(true);
+  const [worlds, setWorlds] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
-
-  // The inline panel now only CREATES a world. `editing` holds the string 'new'
-  // when the create panel is open, or null when it's closed. Editing an existing
-  // world (name/description/backdrop) moved into the consolidated World Settings
-  // modal (§4.7b), opened from the row's "…" → Settings.
-  const [editing,     setEditing]     = useState(null);
-  const [draftName,   setDraftName]   = useState('');
-  const [draftDesc,   setDraftDesc]   = useState('');
-  const [busy,        setBusy]        = useState(false);
-
-  // Consolidated World Settings modal (§4.7b): holds the worldId whose settings
-  // are open, or null when closed. Opened at the General section from the row menu.
+  const [creating, setCreating] = useState(false);
   const [settingsFor, setSettingsFor] = useState(null);
-
-  // Backdrop (optional per-world image). We STAGE the choice in the form and only
-  // commit it on Save — because a brand-new world has no id to upload against
-  // until createWorld returns one. `file` is a freshly-picked File (upload it),
-  // `url` is the existing saved backdrop (edit mode), `remove` flags "clear the
-  // existing one on save". `preview` is a local object-URL for instant feedback.
-  const [bdFile,    setBdFile]    = useState(null);
-  const [bdPreview, setBdPreview] = useState(null);
-  const [bdUrl,     setBdUrl]     = useState(null);
-  const [bdRemove,  setBdRemove]  = useState(false);
-  const fileRef = useRef(null);
-
-  // Revoke a local preview object-URL when it's replaced or the panel closes, so
-  // we don't leak blob URLs.
-  useEffect(() => () => { if (bdPreview) URL.revokeObjectURL(bdPreview); }, [bdPreview]);
+  const [scrolled, setScrolled] = useState(false);
+  const { showNote, withUndo, el: noteEl } = useUndoNote();
 
   useEffect(() => {
     let alive = true;
@@ -84,314 +50,168 @@ export default function Worlds({ user, onBack, onOpenWorld }) {
     return () => { alive = false; };
   }, []);
 
-  const resetBackdropDraft = (url = null) => {
-    setBdFile(null);
-    setBdPreview(prev => { if (prev) URL.revokeObjectURL(prev); return null; });
-    setBdUrl(url);
-    setBdRemove(false);
-    if (fileRef.current) fileRef.current.value = '';
-  };
+  // Hairline + blur on the top bar only once the page has scrolled.
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
-  const openCreate = () => {
-    setEditing('new');
-    setDraftName('');
-    setDraftDesc('');
-    resetBackdropDraft(null);
-  };
-
-  const closePanel = () => {
-    setEditing(null);
-    setDraftName('');
-    setDraftDesc('');
-    resetBackdropDraft(null);
-  };
-
-  // Stage a picked image: hold the File and show a local preview. Nothing is
-  // uploaded until Save.
-  const pickBackdrop = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setBdFile(file);
-    setBdRemove(false);
-    setBdPreview(prev => { if (prev) URL.revokeObjectURL(prev); return URL.createObjectURL(file); });
-  };
-
-  // Clear the backdrop: forget any staged file, and (if the world already had one)
-  // flag it for removal on save.
-  const clearBackdrop = () => {
-    setBdFile(null);
-    setBdPreview(prev => { if (prev) URL.revokeObjectURL(prev); return null; });
-    if (fileRef.current) fileRef.current.value = '';
-    if (bdUrl) setBdRemove(true);
-  };
-
-  // What to show in the form preview: the freshly-picked image wins, else the
-  // saved one (unless flagged for removal).
-  const shownBackdrop = bdPreview || (bdRemove ? null : bdUrl);
-
-  const handleSave = async () => {
-    const name = draftName.trim();
-    if (!name || busy) return;
-    setBusy(true);
-    try {
-      // 1) Create or update the world record itself.
-      let saved = null;
-      if (editing === 'new') {
-        saved = await api.createWorld({ name, description: draftDesc.trim() });
-      } else {
-        saved = await api.updateWorld(editing, { name, description: draftDesc.trim() });
-      }
-      if (!saved || !saved.id) return;
-
-      // 2) Commit the backdrop against the now-known world id: upload a staged
-      //    file, or delete an existing one the user cleared. The returned
-      //    { backdrop } URL is merged so cards/detail pick it up immediately.
-      let backdrop = saved.backdrop ?? null;
-      if (bdFile) {
-        const r = await api.uploadWorldBackdrop(saved.id, bdFile);
-        if (r && !r.error) backdrop = r.backdrop;
-      } else if (bdRemove) {
-        const r = await api.deleteWorldBackdrop(saved.id);
-        if (r && !r.error) backdrop = null;
-      }
-      const finalWorld = { ...saved, backdrop };
-
-      setWorlds(prev => editing === 'new'
-        ? [...prev, finalWorld]
-        : prev.map(w => (w.id === editing ? { ...w, ...finalWorld } : w)));
-      closePanel();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleArchive = async (w) => {
-    const next = w.status === 'archived' ? 'active' : 'archived';
-    const res = await api.setWorldStatus(w.id, next);
-    if (res && res.status) {
-      setWorlds(prev => prev.map(x => (x.id === w.id ? { ...x, status: next } : x)));
-    }
-  };
-
-  const handleDelete = async (w) => {
-    if (!window.confirm(`Delete world "${w.name}"? This cannot be undone.`)) return;
-    const res = await api.deleteWorld(w.id);
-    if (res && res.ok) setWorlds(prev => prev.filter(x => x.id !== w.id));
-  };
-
-  const active   = worlds.filter(w => w.status !== 'archived');
-  const archived = worlds.filter(w => w.status === 'archived');
-
-  // Only GMs create/manage worlds. A world carries the viewer's `role` (§4.8):
-  // 'owner' (mine) or a member tier (read|propose|write). Member worlds are
-  // read-only here — no ActionMenu, a role badge instead — and open read-only.
   const isGM = !!(user?.gm || user?.admin);
+  // A world carries the viewer's role: 'owner' for yours, else your tier.
   const isOwner = (w) => (w.role ? w.role === 'owner' : true);
-  const ROLE_BADGE = { read: 'Read', propose: 'Read · propose', write: 'Read · write' };
 
-  const renderRow = (w) => (
-    <div key={w.id} style={{
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      padding: '0.75rem 0.9rem',
-      border: '1px solid var(--border)',
-      borderRadius: '2px',
-      background: 'var(--bg-raised)',
-      gap: '1rem',
-      position: 'relative',
-    }}>
-      {/* Faint backdrop banner — same muted treatment as the detail view: the
-          image, then a themed scrim over it, so worlds are distinguishable at a
-          glance without the text ever sitting on the raw image.
-
-          The clip lives on THIS wrapper (its own `overflow: hidden` + matching
-          radius), NOT on the row. Previously the row itself was clipped, which
-          also chopped off the ActionMenu dropdown — it couldn't extend past the
-          row edge and appeared to open "inside" the box. Clipping only the
-          backdrop layers keeps the banner rounded while letting the menu escape. */}
-      {w.backdrop && (
-        <div aria-hidden="true" style={{
-          position: 'absolute', inset: 0, borderRadius: '2px', overflow: 'hidden', pointerEvents: 'none',
-        }}>
-          <div style={{
-            position: 'absolute', inset: 0,
-            backgroundImage: `url("${w.backdrop}")`, backgroundSize: 'cover', backgroundPosition: 'center',
-          }} />
-          <div style={{ position: 'absolute', inset: 0, background: 'var(--bg-raised)', opacity: 0.8 }} />
-        </div>
-      )}
-      <div
-        onClick={() => onOpenWorld && onOpenWorld(w.id)}
-        role="button"
-        title="Open world"
-        style={{ opacity: w.status === 'archived' ? 0.55 : 1, minWidth: 0, flex: '1 1 auto', cursor: onOpenWorld ? 'pointer' : 'default', position: 'relative', zIndex: 1 }}
-      >
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: '1.05rem', color: 'var(--text-accent)', letterSpacing: '0.02em' }}>
-          {w.name}
-        </div>
-        {w.description && (
-          <div style={{
-            fontFamily: 'var(--font-body)', fontSize: '0.85rem', color: 'var(--text-primary)',
-            marginTop: '0.2rem', lineHeight: 1.35,
-            overflow: 'hidden', textOverflow: 'ellipsis',
-            display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
-          }}>
-            {w.description}
-          </div>
-        )}
-        {w.status === 'archived' && (
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase', marginTop: '0.3rem' }}>
-            Archived
-          </div>
-        )}
-      </div>
-      {isOwner(w) ? (
-        <span style={{ position: 'relative', zIndex: 1, flex: '0 0 auto' }}>
-          <ActionMenu items={[
-            { label: 'Settings', onClick: () => setSettingsFor(w.id) },
-            { label: w.status === 'archived' ? 'Restore' : 'Archive',
-              onClick: () => handleArchive(w) },
-            { label: 'Delete', danger: true, onClick: () => handleDelete(w) },
-          ]} />
-        </span>
-      ) : (
-        // Member world — no management, just a role badge so it's clear this is
-        // shared with you, not yours. Read-only detail view enforces the rest.
-        <span title={`You have ${ROLE_BADGE[w.role] || w.role} access`} style={{
-          position: 'relative', zIndex: 1, flex: '0 0 auto',
-          fontFamily: 'var(--font-mono)', fontSize: '0.6rem', letterSpacing: '0.08em',
-          textTransform: 'uppercase', color: 'var(--text-dim)',
-          border: '1px solid var(--border)', borderRadius: '999px', padding: '0.2rem 0.55rem', whiteSpace: 'nowrap',
-        }}>
-          {ROLE_BADGE[w.role] || w.role}
-        </span>
-      )}
-    </div>
+  const setStatus = (w, next) => withUndo(
+    next === 'archived' ? `Archived ${w.name}` : `Restored ${w.name}`,
+    {
+      apply:  () => setWorlds(prev => prev.map(x => (x.id === w.id ? { ...x, status: next } : x))),
+      revert: () => setWorlds(prev => prev.map(x => (x.id === w.id ? { ...x, status: w.status } : x))),
+      commit: async () => { const r = await api.setWorldStatus(w.id, next); return !!(r && !r.error && r.status); },
+      failText: next === 'archived' ? "Couldn't archive that world. It's back." : "Couldn't restore that world.",
+    },
   );
 
-  return (
-    <div style={{ maxWidth: 720, margin: '0 auto', padding: '2rem 1rem' }}>
+  const remove = (w) => {
+    let at = -1;
+    withUndo(`Deleted ${w.name}`, {
+      apply:  () => setWorlds(prev => { at = prev.findIndex(x => x.id === w.id); return prev.filter(x => x.id !== w.id); }),
+      revert: () => setWorlds(prev => {
+        if (prev.some(x => x.id === w.id)) return prev;
+        const next = [...prev]; next.splice(at < 0 ? next.length : at, 0, w); return next;
+      }),
+      commit: async () => { const r = await api.deleteWorld(w.id); return !!(r && !r.error && r.ok); },
+      failText: "Couldn't delete that world. It's back.",
+    });
+  };
 
-      {/* Header — mirrors CharacterList's eyebrow + heading + action row */}
-      <div style={{ marginBottom: '2rem' }}>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.15em', textTransform: 'uppercase', marginBottom: '0.25rem' }}>
-          Keep
+  const renderRow = (w) => {
+    const mine = isOwner(w);
+    const off = w.status === 'archived';
+    const open = () => onOpenWorld && onOpenWorld(w.id);
+    const desc = <span><span className="t">{w.description || ''}</span></span>;
+    return (
+      <div
+        key={w.id}
+        className={'ck-row wl' + (off ? ' off' : '')}
+        role="link"
+        tabIndex={0}
+        aria-label={`Open ${w.name}`}
+        onClick={open}
+        onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(); }}
+      >
+        <div className="wl-pic" aria-hidden="true">
+          {w.backdrop
+            ? <img src={w.backdrop} alt="" loading="lazy" />
+            : (w.name || '?').trim().charAt(0).toUpperCase()}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-          <h1 style={{ fontSize: '1.8rem', color: 'var(--text-accent)', letterSpacing: '0.05em', lineHeight: 1.1 }}>Worlds</h1>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            {isGM && !editing && (
-              <button className="btn-primary" onClick={openCreate}>+ New World</button>
+
+        <div style={{ minWidth: 0 }}>
+          <div className="ck-name">{w.name}</div>
+          <div className="ck-meta">
+            {mine ? desc : (
+              // Someone else's world: access + owner first (they never
+              // shorten), then the description takes what room is left.
+              <>
+                <span className="ck-badge" title="Your access">{ROLE_LABEL[w.role] || 'Can read'}</span>
+                {w.ownedBy && (
+                  <span className="owner" title="Owner"><UserIcon size={13} /><span className="t">{w.ownedBy}</span></span>
+                )}
+                {desc}
+              </>
             )}
-            <button className="btn-ghost" onClick={onBack}>← Home</button>
           </div>
+        </div>
+
+        <div className="ck-right">
+          {mine && (
+            <ActionMenu
+              ariaLabel={`Actions for ${w.name}`}
+              items={[
+                { label: 'Settings', icon: GearIcon, onClick: () => setSettingsFor(w.id) },
+                off
+                  ? { label: 'Restore', icon: RefreshIcon, onClick: () => setStatus(w, 'active') }
+                  : { label: 'Archive', icon: BoxIcon, onClick: () => setStatus(w, 'archived') },
+                { divider: true },
+                { label: 'Delete', icon: TrashIcon, danger: true, onClick: () => remove(w) },
+              ]}
+            />
+          )}
+          <ChevronRightIcon size={16} />
         </div>
       </div>
+    );
+  };
 
-      {/* divider */}
-      <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--accent), transparent)', marginBottom: '1.5rem' }} />
+  const yours    = worlds.filter(w => isOwner(w) && w.status !== 'archived');
+  const shared   = worlds.filter(w => !isOwner(w));
+  const archived = worlds.filter(w => isOwner(w) && w.status === 'archived');
 
-      {loading && (
-        <div style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>Loading…</div>
-      )}
+  return (
+    <div className="ck ck-page">
+      <header className={`ck-bar${scrolled ? ' scrolled' : ''}`}>
+        <button type="button" className="ck-icon-btn" onClick={onBack} aria-label="Back to characters" title="Back to characters">
+          <ChevronLeftIcon size={18} />
+        </button>
+        <h1>Worlds</h1>
+        {isGM && (
+          <button type="button" className="ck-primary" onClick={() => setCreating(true)}>
+            <PlusIcon size={15} />
+            <span>New<span className="long"> world</span></span>
+          </button>
+        )}
+      </header>
 
-      {!loading && worlds.length === 0 && !editing && (
-        <div style={{ color: 'var(--text-dim)', fontSize: '0.9rem', textAlign: 'center', padding: '2rem 0' }}>
-          No worlds yet. Create one to start building.
-        </div>
-      )}
+      <div className="ck-list">
+        {loading && (
+          <section className="ck-group"><div className="ck-rows">{[0, 1, 2].map(i => <div key={i} className="ck-skel" />)}</div></section>
+        )}
 
-      {/* Create/edit panel */}
-      {editing && (
-        <div style={{ border: '1px solid var(--border)', borderRadius: '2px', padding: '1.25rem', background: 'var(--bg-raised)', marginBottom: '1.5rem' }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '1rem' }}>
-            {editing === 'new' ? 'New World' : 'Edit World'}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div>
-              <label style={labelStyle}>World Name</label>
-              <input
-                type="text" value={draftName} onChange={e => setDraftName(e.target.value)}
-                placeholder="e.g. The Shattered Realms" style={inputStyle}
-                onKeyDown={e => e.key === 'Enter' && handleSave()} autoFocus
-              />
-            </div>
-            <div>
-              <label style={labelStyle}>Description</label>
-              <textarea
-                value={draftDesc} onChange={e => setDraftDesc(e.target.value)}
-                placeholder="A one-line blurb — what is this world?"
-                rows={3}
-                style={{ ...inputStyle, resize: 'vertical', fontFamily: 'var(--font-body)' }}
-              />
-            </div>
+        {!loading && worlds.length === 0 && (
+          <p className="wl-empty">
+            <b>No worlds yet</b>
+            {isGM
+              ? 'A world holds your setting: places, people, history and the campaigns played in it.'
+              : 'When a GM shares a world with you, it shows up here.'}
+          </p>
+        )}
 
-            {/* Backdrop image (optional). Portrait-style upload: pick a file, see
-                a live preview, Save commits it. The app mutes it automatically
-                everywhere it's shown, so there's nothing to configure here. */}
-            <div>
-              <label style={labelStyle}>Backdrop image (optional)</label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                <div style={{
-                  width: 84, height: 112, flex: '0 0 auto', borderRadius: '2px',
-                  border: '1px solid var(--border)', overflow: 'hidden',
-                  background: 'var(--bg-input)', position: 'relative',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
-                  {shownBackdrop
-                    ? <img src={shownBackdrop} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    : <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.55rem', color: 'var(--text-dim)', textAlign: 'center', padding: '0 0.3rem', letterSpacing: '0.05em' }}>NO IMAGE</span>}
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                  <input ref={fileRef} type="file" accept="image/*" onChange={pickBackdrop} style={{ display: 'none' }} />
-                  <button type="button" className="btn-ghost" onClick={() => fileRef.current && fileRef.current.click()}>
-                    {shownBackdrop ? 'Change image' : 'Choose image'}
-                  </button>
-                  {shownBackdrop && (
-                    <button type="button" className="btn-ghost" onClick={clearBackdrop}
-                      style={{ color: 'var(--danger)' }}>Remove</button>
-                  )}
-                </div>
-              </div>
-            </div>
+        {yours.length > 0 && (
+          <section className="ck-group"><div className="ck-rows">{yours.map(renderRow)}</div></section>
+        )}
 
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button className="btn-primary" onClick={handleSave} disabled={!draftName.trim() || busy}>
-                {busy ? 'Saving…' : (editing === 'new' ? 'Create' : 'Save')}
-              </button>
-              <button className="btn-ghost" onClick={closePanel} disabled={busy}>Cancel</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* World list */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-        {active.map(renderRow)}
+        {shared.length > 0 && (
+          <section className="ck-group">
+            <div className="ck-group-h"><UsersIcon size={16} /><h2>Shared with you</h2></div>
+            <div className="ck-rows">{shared.map(renderRow)}</div>
+          </section>
+        )}
 
         {archived.length > 0 && (
-          <div style={{ marginTop: active.length ? '0.5rem' : 0 }}>
-            <button type="button" onClick={() => setShowArchived(v => !v)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: '0.4rem', width: '100%',
-                background: 'transparent', border: 'none', cursor: 'pointer', padding: '0.4rem 0',
-                fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--text-dim)',
-                letterSpacing: '0.1em', textTransform: 'uppercase',
-              }}>
-              <span style={{ fontSize: '0.8em' }}>{showArchived ? '▾' : '▸'}</span>
-              Archived Worlds ({archived.length})
-            </button>
-            {showArchived && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
-                {archived.map(renderRow)}
-              </div>
-            )}
-          </div>
+          <section className="ck-group">
+            <div className="ck-group-h">
+              <button type="button" className="ck-disclose" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>
+                <span className="ck-chev"><ChevronDownIcon size={14} /></span>
+                Archived <span className="n">{archived.length}</span>
+              </button>
+            </div>
+            {showArchived && <div className="ck-rows ck-fadein">{archived.map(renderRow)}</div>}
+          </section>
         )}
       </div>
 
-      {/* Consolidated world settings (§4.7b): General / Access / Categories /
-          Broken links. Opened at General from the row "…" menu. onSaved carries
-          the updated world so the card reflects a rename/backdrop change at once. */}
+      {creating && (
+        <NewWorldDialog
+          onClose={() => setCreating(false)}
+          onCreated={(w) => {
+            setWorlds(prev => [w, ...prev]);
+            setCreating(false);
+            showNote(`Created ${w.name}`);
+          }}
+          showNote={showNote}
+        />
+      )}
+
       {settingsFor && (
         <WorldSettingsModal
           worldId={settingsFor}
@@ -402,8 +222,106 @@ export default function Worlds({ user, onBack, onOpenWorld }) {
               setWorlds(prev => prev.map(w => (w.id === payload.world.id ? { ...w, ...payload.world } : w)));
             }
           }}
+          showNote={showNote}
+          withUndo={withUndo}
         />
       )}
+
+      {noteEl}
     </div>
+  );
+}
+
+// The New world window: name, description, and an optional backdrop. The
+// backdrop is only picked here; it is uploaded once createWorld has returned
+// the new world's id. Esc (or ×, or a click outside) never throws away what
+// was typed: it says to use Cancel instead.
+function NewWorldDialog({ onClose, onCreated, showNote }) {
+  const [name, setName] = useState('');
+  const [desc, setDesc] = useState('');
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [warn, setWarn] = useState(false);
+  const fileRef = useRef(null);
+
+  // Let go of the local preview image when it's replaced or the window closes.
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+
+  const dirty = !!(name.trim() || desc.trim() || file);
+  const tryClose = () => { if (busy) return; if (dirty) setWarn(true); else onClose(); };
+
+  const pick = (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    setFile(f); setWarn(false);
+    setPreview(URL.createObjectURL(f));
+  };
+  const clearPick = () => { setFile(null); setPreview(null); };
+
+  const create = async () => {
+    const n = name.trim();
+    if (!n || busy) return;
+    setBusy(true);
+    try {
+      const saved = await api.createWorld({ name: n, description: desc.trim() });
+      if (!saved || saved.error || !saved.id) { showNote("Couldn't create the world. Try again."); return; }
+      let backdrop = saved.backdrop ?? null;
+      if (file) {
+        const r = await api.uploadWorldBackdrop(saved.id, file);
+        if (r && !r.error) backdrop = r.backdrop;
+        else showNote('The world was made, but the backdrop didn\u2019t upload. Add it in Settings.');
+      }
+      onCreated({ ...saved, backdrop });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title="New world"
+      size="md"
+      onClose={tryClose}
+      footer={<>
+        {warn && <span className="hint">You have changes here. Use Cancel to drop them.</span>}
+        <button type="button" className="ck-ghost" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="button" className="ck-primary" onClick={create} disabled={!name.trim() || busy}>
+          {busy ? 'Creating…' : 'Create'}
+        </button>
+      </>}
+    >
+      <div className="wl-form">
+        <label className="ck-lbl" htmlFor="nw-name">Name</label>
+        <div className="ck-field">
+          <input id="nw-name" autoFocus autoComplete="off" value={name} placeholder="Name your world"
+            onChange={e => { setName(e.target.value); setWarn(false); }}
+            onKeyDown={e => { if (e.key === 'Enter') create(); }} />
+        </div>
+
+        <label className="ck-lbl" htmlFor="nw-desc">Description</label>
+        <div className="ck-w-text">
+          <textarea id="nw-desc" value={desc} placeholder="A line or two on what this world is"
+            onChange={e => { setDesc(e.target.value); setWarn(false); }} />
+        </div>
+
+        <span className="ck-lbl">Backdrop</span>
+        <div className="ck-ws-back">
+          <div className={'pv' + (preview ? '' : ' none')}>
+            {preview && <img src={preview} alt="" />}
+            <span>{preview ? (name.trim() || 'Your world') : 'No image'}</span>
+          </div>
+          <div className="acts">
+            <input ref={fileRef} type="file" accept="image/*" onChange={pick} hidden />
+            <button type="button" className="ck-ghost" onClick={() => fileRef.current?.click()} disabled={busy}>
+              <ImageIcon size={15} />{preview ? 'Change image' : 'Choose image'}
+            </button>
+            {preview && <button type="button" className="ck-ghost" onClick={clearPick} disabled={busy}>Remove</button>}
+          </div>
+        </div>
+        <p className="wl-hint">Optional. It sits dimmed behind the world page, so any picture works.</p>
+      </div>
+    </Dialog>
   );
 }

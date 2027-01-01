@@ -1,192 +1,116 @@
 import React, { useState, useEffect } from 'react';
+import { api } from '../../api';
+import Dialog from './Dialog';
+import { CopyIcon, TrashIcon, GlobeIcon, PencilIcon } from './Icons';
 
-const EXPIRY_OPTIONS = [
-  { label: '1 day', value: 1 },
-  { label: '3 days', value: 3 },
-  { label: '7 days', value: 7 },
-  { label: '30 days', value: 30 },
-  { label: '90 days', value: 90 },
-];
+// How long a new link lasts.
+const DAYS = [1, 3, 7, 30, 90];
 
-export default function ShareModal({ characterId, onClose, onChanged }) {
+/**
+ * ShareModal — make, copy and turn off share links for one character.
+ *
+ * "Create link" makes the link and copies it straight away. Turning a link
+ * off uses Undo (the DELETE waits 5 seconds) instead of a red button.
+ * showNote / withUndo come from the character list so there's one note on
+ * screen. onChanged(hasActive) keeps the list's link badge in step.
+ */
+export default function ShareModal({ characterId, characterName, onClose, onChanged, showNote, withUndo }) {
   const [permission, setPermission] = useState('view');
-  const [expiresInDays, setExpiresInDays] = useState(3);
-  const [link, setLink] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [copied, setCopied] = useState('');
-  const [shares, setShares] = useState([]);
-  const [loadingShares, setLoadingShares] = useState(false);
+  const [days,       setDays]       = useState(3);
+  const [link,       setLink]       = useState('');
+  const [busy,       setBusy]       = useState(false);
+  const [shares,     setShares]     = useState([]);
 
-  const baseUrl = window.location.origin;
+  const urlFor = (token) => `${window.location.origin}/share/${token}`;
 
   useEffect(() => {
-    setLoadingShares(true);
-    fetch(`/api/characters/${characterId}/shares`, { credentials: 'include' })
-      .then(r => r.json())
-      .then(data => { setShares(data); setLoadingShares(false); });
+    api.getCharacterShares(characterId).then(data => setShares(Array.isArray(data) ? data : []));
   }, [characterId]);
 
-  const generate = async () => {
-    setLoading(true);
-    const res = await fetch(`/api/characters/${characterId}/shares`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ permission, expiresInDays }),
-    });
-    const data = await res.json();
-    setLink(`${baseUrl}/share/${data.token}`);
-    setShares(prev => [...prev, data]);   // show it in Active Links right away
-    setLoading(false);
-    onChanged?.(true);                    // roster badge: now has an active share
+  const copy = (url, text = 'Link copied') => {
+    navigator.clipboard?.writeText(url).then(() => showNote(text), () => showNote("Couldn't copy. Select the link and copy it yourself."));
   };
 
-  const copy = () => {
-    navigator.clipboard.writeText(link);
-    setCopied('new');
-    setTimeout(() => setCopied(''), 2000);
+  const create = async () => {
+    if (busy) return;
+    setBusy(true);
+    const res = await api.createCharacterShare(characterId, permission, days);
+    setBusy(false);
+    if (!res?.token) { showNote(res?.error || "Couldn't create a link. Try again."); return; }
+    const url = urlFor(res.token);
+    setLink(url);
+    setShares(prev => [res, ...prev]);
+    onChanged?.(true);
+    copy(url, 'Link created and copied');
   };
 
-  const revoke = async (token) => {
-    await fetch(`/api/characters/${characterId}/shares/${token}`, { method: 'DELETE', credentials: 'include' });
-    setShares(prev => {
-      const next = prev.filter(s => s.token !== token);
-      onChanged?.(next.length > 0);       // roster badge follows the remaining count
-      return next;
+  const revoke = (s) => {
+    const idx = shares.indexOf(s);
+    const remaining = shares.length - 1;
+    withUndo('Link turned off', {
+      apply: () => {
+        setShares(prev => prev.filter(x => x !== s));
+        if (link === urlFor(s.token)) setLink('');
+        onChanged?.(remaining > 0);
+      },
+      revert: () => {
+        setShares(prev => (prev.includes(s) ? prev : [...prev.slice(0, Math.max(idx, 0)), s, ...prev.slice(Math.max(idx, 0))]));
+        onChanged?.(true);
+      },
+      commit: async () => !!(await api.revokeCharacterShare(characterId, s.token))?.ok,
+      failText: "Couldn't turn the link off. Try again.",
     });
   };
+
+  const ends = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      zIndex: 100,
-    }}
-      onClick={e => e.target === e.currentTarget && onClose()}
-    >
-      <div style={{
-        width: 480, background: 'var(--bg-surface)',
-        border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-        padding: '1.5rem',
-      }}>
-        {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-          <h2 style={{ fontSize: '0.9rem', letterSpacing: '0.1em', color: 'var(--text-accent)' }}>Share Character</h2>
-          <button className="btn-ghost" onClick={onClose} style={{ padding: '0.2rem 0.5rem' }}>✕</button>
-        </div>
-
-        <div style={{ height: '1px', background: 'linear-gradient(90deg, var(--accent), transparent)', marginBottom: '1.25rem' }} />
-
-        {/* Permission */}
-        <div style={{ marginBottom: '0.75rem' }}>
-          <label>Permission</label>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.25rem' }}>
-            {['view', 'edit'].map(p => (
-              <button
-                key={p}
-                type="button"
-                className={permission === p ? 'btn-primary' : 'btn-ghost'}
-                onClick={() => setPermission(p)}
-                style={{ flex: 1, textTransform: 'capitalize' }}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Expiration */}
-        <div style={{ marginBottom: '1.25rem' }}>
-          <label>Expires After</label>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.25rem' }}>
-            {EXPIRY_OPTIONS.map(o => (
-              <button
-                key={o.value}
-                type="button"
-                className={expiresInDays === o.value ? 'btn-primary' : 'btn-ghost'}
-                onClick={() => setExpiresInDays(o.value)}
-                style={{ flex: 1 }}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Generate */}
-        <button
-          className="btn-primary"
-          onClick={generate}
-          disabled={loading}
-          style={{ width: '100%', marginBottom: '1rem' }}
-        >
-          {loading ? 'Generating...' : 'Generate Link'}
-        </button>
-
-        {/* Generated link */}
-        {link && (
-          <div style={{
-            background: 'var(--bg-raised)', border: '1px solid var(--border)',
-            borderRadius: 'var(--radius)', padding: '0.75rem',
-            marginBottom: '1rem',
-          }}>
-            <div style={{
-              fontFamily: 'var(--font-mono)', fontSize: '0.65rem',
-              color: 'var(--text-dim)', wordBreak: 'break-all',
-              marginBottom: '0.5rem',
-            }}>
-              {link}
-            </div>
-            <button className="btn-ghost" onClick={copy} style={{ width: '100%' }}>
-              {copied === 'new' ? '✓ Copied' : 'Copy Link'}
-            </button>
-          </div>
-        )}
-
-        {/* Existing shares */}
-        {shares.length > 0 && (
-        <div style={{ marginTop: '1rem' }}>
-            <div style={{
-            fontFamily: 'var(--font-mono)', fontSize: '0.65rem',
-            color: 'var(--text-dim)', letterSpacing: '0.1em',
-            textTransform: 'uppercase', marginBottom: '0.5rem'
-            }}>
-            Active Links
-            </div>
-            {shares.map(s => (
-            <div key={s.token} style={{
-                background: 'var(--bg-raised)', border: '1px solid var(--border)',
-                borderRadius: 'var(--radius)', padding: '0.6rem 0.75rem',
-                marginBottom: '0.4rem', display: 'flex',
-                justifyContent: 'space-between', alignItems: 'center',
-            }}>
-                <div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--text-accent)', textTransform: 'capitalize' }}>
-                    {s.permission}
-                </div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6rem', color: 'var(--text-dim)' }}>
-                    Expires {new Date(s.expiresAt).toLocaleDateString()}
-                </div>
-                </div>
-                <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <button className="btn-ghost" style={{ fontSize: '0.65rem', padding: '0.2rem 0.5rem' }}
-                    onClick={() => {
-                    navigator.clipboard.writeText(`${window.location.origin}/share/${s.token}`);
-                    setCopied(s.token);
-                    setTimeout(() => setCopied(''), 2000);
-                    }}>
-                    {copied === s.token ? '✓' : 'Copy'}
-                </button>
-                <button className="btn-danger" style={{ fontSize: '0.65rem', padding: '0.2rem 0.5rem' }}
-                    onClick={() => revoke(s.token)}>
-                    Revoke
-                </button>
-                </div>
-            </div>
-            ))}
-        </div>
-        )}
+    <Dialog title="Share" sub={characterName} onClose={onClose}
+      footer={<>
+        <span className="hint">Anyone with the link can {permission === 'edit' ? 'edit' : 'see'} this character.</span>
+        <button type="button" className="ck-primary" onClick={create} disabled={busy}>{busy ? 'Creating…' : 'Create link'}</button>
+      </>}>
+      <div className="ck-segs">
+        <span className="ck-seg" role="group" aria-label="What they can do">
+          <button type="button" aria-pressed={permission === 'view'} onClick={() => setPermission('view')}>Can view</button>
+          <button type="button" aria-pressed={permission === 'edit'} onClick={() => setPermission('edit')}>Can edit</button>
+        </span>
+        <span className="ck-seg wrap" role="group" aria-label="Link lasts">
+          {DAYS.map(d => (
+            <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}>{d} {d === 1 ? 'day' : 'days'}</button>
+          ))}
+        </span>
       </div>
-    </div>
+
+      {link && (
+        <div className="ck-link">
+          <code>{link}</code>
+          <button type="button" className="ck-ghost" style={{ height: 32 }} onClick={() => copy(link)}><CopyIcon size={14} />Copy</button>
+        </div>
+      )}
+
+      {shares.length > 0 && (
+        <>
+          <div className="ck-sec" style={{ paddingTop: '.5rem' }}>Links that work now</div>
+          <div className="ck-rows">
+            {shares.map(s => (
+              <div key={s.token} className="ck-row plain">
+                <div className="ck-pic" style={{ color: 'var(--text-secondary)' }}>
+                  {s.permission === 'edit' ? <PencilIcon size={18} /> : <GlobeIcon size={18} />}
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="ck-name body">{s.permission === 'edit' ? 'Can edit' : 'Can view'}</div>
+                  <div className="ck-meta"><span><span className="t">Ends {ends(s.expiresAt)}</span></span></div>
+                </div>
+                <div className="ck-right">
+                  <button type="button" className="ck-icon-btn" onClick={() => copy(urlFor(s.token))} aria-label="Copy link" title="Copy link"><CopyIcon size={16} /></button>
+                  <button type="button" className="ck-icon-btn" onClick={() => revoke(s)} aria-label="Turn off link" title="Turn off link"><TrashIcon size={16} /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </Dialog>
   );
 }

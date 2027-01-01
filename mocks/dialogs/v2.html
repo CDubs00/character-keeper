@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dialogs v2 (proposal)</title>
+<!-- Real stylesheet: fonts, themes, and the committed ck- classes from the
+     Character List and Admin rounds (dialog shell, fields, rows, menus, note).
+     Only the few new pieces are defined below; they move into index.css when built. -->
+<link rel="stylesheet" href="../../frontend/src/index.css?v=20270101c">
+<style>
+.backdrop { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+
+/* Smaller windows size to their content. Phone: they rise from the bottom. */
+.ck-dlg.sm { width: min(460px, calc(100vw - 2rem)); height: auto; max-height: min(680px, calc(100vh - 3rem)); }
+.ck-dlg.md { width: min(560px, calc(100vw - 2rem)); height: auto; max-height: min(680px, calc(100vh - 3rem)); }
+.ck-dlg-h .sub { display: block; font-family: var(--font-body); font-variant: normal; text-transform: none; font-weight: 400;
+                 font-size: .98rem; color: var(--text-secondary); letter-spacing: 0; margin-top: .15rem; }
+.ck-dlg-f { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; padding: .5rem 1.5rem 1.25rem; }
+.ck-dlg-f .hint { margin-right: auto; color: var(--text-secondary); font-size: .92rem; }
+.ck-lbl { display: block; font-family: var(--font-body); text-transform: none; letter-spacing: 0; font-size: .98rem; color: var(--text-secondary); padding: .25rem .5rem .4rem; margin: 0; }
+.ck-dlg-b > .ck-field, .ck-dlg-b > div > .ck-field.wide { margin: 0 .5rem .75rem; }
+.ck-err { color: var(--danger); font-size: .92rem; padding: 0 .5rem .5rem; }
+.ck-field select { border: 0; background: none; box-shadow: none; padding: 0; height: 34px; width: 100%; color: var(--text-primary); font-family: var(--font-body); font-size: .95rem; outline: none; }
+.ck-field.code input { font-family: var(--font-mono); letter-spacing: .12em; font-size: 1rem; }
+
+/* Pick-one rows (system, person, status): the whole row is the button. */
+.ck-picks { display: flex; flex-direction: column; gap: 2px; padding: 0 0 .5rem; }
+.ck-pick { display: grid; grid-template-columns: auto minmax(0,1fr) 20px; align-items: center; gap: .75rem; min-height: 52px; padding: .45rem .75rem;
+           border-radius: 12px; text-align: left; color: var(--text-primary); transition: background-color var(--d1) var(--ease-out), transform var(--d1) var(--ease-out); }
+.ck-pick.noicon { grid-template-columns: minmax(0,1fr) 20px; }
+.ck-pick:hover { background: var(--plate); }
+.ck-pick:active { transform: scale(.99); }
+.ck-pick .ic { width: 36px; height: 36px; border-radius: 10px; background: var(--bg-raised); color: var(--text-secondary); display: flex; align-items: center; justify-content: center; }
+.ck-pick .ic.letter { color: var(--text-accent); }
+.ck-pick .t { display: block; font-size: 1.02rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-pick .d { display: block; font-size: .88rem; color: var(--text-secondary); }
+.ck-pick .tick { color: var(--accent); opacity: 0; }
+.ck-pick[aria-checked="true"] { background: var(--plate); }
+.ck-pick[aria-checked="true"] .tick { opacity: 1; }
+.ck-pick[aria-current="true"] { cursor: default; }
+.ck-pick[aria-current="true"] .t::after { content: ' (now)'; color: var(--text-dim); font-size: .9rem; }
+
+.ck-warn { display: flex; gap: .5rem; align-items: flex-start; margin: 0 .5rem .75rem; color: var(--text-secondary); font-size: .95rem; }
+.ck-warn svg { margin-top: .2rem; color: var(--text-dim); }
+.ck-link { display: flex; align-items: center; gap: .5rem; margin: 0 .5rem .75rem; padding: .5rem .5rem .5rem .9rem; border-radius: 12px; background: var(--plate); }
+.ck-link code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: .85rem; color: var(--text-primary); }
+.ck-segs { display: flex; flex-wrap: wrap; gap: .5rem 1rem; padding: 0 .5rem .9rem; }
+.ck-seg.wrap { flex-wrap: wrap; border-radius: 18px; }
+.ck-seg .die { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 100%; padding: 0; }
+.ck-seg.tall button { height: 38px; }
+.ck-world { display: inline-flex; align-items: center; gap: .3rem; }
+
+@media (max-width: 600px) {
+  .ck-dlg.sm, .ck-dlg.md { top: auto; bottom: 0; left: 0; width: 100%; max-height: calc(100% - 2rem); border-radius: 16px 16px 0 0; }
+  .ck-dlg-f { padding-left: 1rem; padding-right: 1rem; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+}
+</style>
+</head>
+<body>
+<iframe class="backdrop" src="../character-list/v2.html" tabindex="-1" aria-hidden="true" title=""></iframe>
+<div id="root"></div>
+
+<script type="module">
+import { applyTheme, THEMES } from '../../frontend/src/theme.js';
+import { CHAR, SHEETS, ASSIGNABLE, WORLDS, CAMPAIGNS, SHARES, STATUSES } from './data.js';
+
+const P = {
+  x: '<path d="M6 6l12 12M18 6 6 18"/>', check: '<path d="m5 12 5 5 9-10"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>', warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
+  dots: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3"/>',
+  box: '<path d="M4 8h16v12H4zM3 4h18v4H3zM10 12h4"/>', swords: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6M16 16l4 4M19 21l2-2"/><path d="M9.5 6.5 14 2h3v3l-4.5 4.5"/><path d="M5 14l-2 2 4 4 2-2"/>',
+  play: '<path d="M8 5v14l11-7z"/>', pause: '<path d="M8 5v14M16 5v14"/>', skull: '<path d="M12 3a8 8 0 0 0-8 8c0 3 1.5 5 4 6v3h8v-3c2.5-1 4-3 4-6a8 8 0 0 0-8-8z"/><circle cx="9" cy="11" r="1.5"/><circle cx="15" cy="11" r="1.5"/>',
+  sunset: '<path d="M3 18h18M6 14a6 6 0 0 1 12 0M12 4v3M4.9 7.9l2 2M19.1 7.9l-2 2"/>', restore: '<path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6M4 4v4.6h4.6"/>',
+  die: '<path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="M12 22V12M21 7l-9 5-9-5"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/>',
+  file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+};
+const icon = (n, s = 16, extra = '') => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${P[n]}</svg>`;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const STATUS_ICON = { active: 'play', inactive: 'pause', deceased: 'skull', retired: 'sunset', shelved: 'box' };
+const shortDate = d => new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+// ── State ──
+let dialog = new URLSearchParams(location.search).get('d') || 'new';
+const S = {
+  newName: '', newSheet: null,
+  theme: 'tavern', sort: 'updatedAt', dice: 3,
+  camps: CAMPAIGNS.map(c => ({ ...c })), showArchived: false, campForm: false, campRow: null, // { id, mode: 'world' | 'delete' }
+  nc: { name: '', sheet: '', world: '' },
+  code: '', joinErr: '',
+  owner: null, ownerFilter: '',
+  status: CHAR.status,
+  perm: 'view', days: 3, shares: SHARES.map(s => ({ ...s })), newLink: null,
+};
+
+const shell = (title, body, { size = 'sm', sub = '', foot = '' } = {}) => `
+  <div class="ck-scrim" data-close></div>
+  <div class="ck-dlg ${size} ck" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <div class="ck-dlg-h"><h2 id="dlgTitle">${title}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</h2>
+      <button class="ck-icon-btn" data-close aria-label="Close" title="Close">${icon('x', 18)}</button></div>
+    <div class="ck-dlg-b">${body}</div>
+    ${foot ? `<div class="ck-dlg-f">${foot}</div>` : ''}
+  </div>`;
+const info = tip => `<span class="ck-info" title="${esc(tip)}">${icon('info', 14)}</span>`;
+
+const V = {
+  new: () => {
+    const ready = S.newName.trim() && S.newSheet;
+    return shell('New character', `
+      <label class="ck-lbl" for="nc-name">Name</label>
+      <label class="ck-field"><input id="nc-name" value="${esc(S.newName)}" placeholder="Hot Pie" autocomplete="off"></label>
+      <div class="ck-lbl" style="padding-top:.5rem">System</div>
+      <div class="ck-picks" role="radiogroup" aria-label="System">
+        ${SHEETS.map(s => `<button class="ck-pick" role="radio" data-sheet="${s.sheetId}" aria-checked="${S.newSheet === s.sheetId}">
+          <span class="ic">${icon('file', 18)}</span><span><span class="t">${esc(s.name)}</span><span class="d">Version ${s.version}</span></span>
+          <span class="tick">${icon('check', 18)}</span></button>`).join('')}
+      </div>`, { foot: `<button class="ck-primary" id="nc-go" ${ready ? '' : 'disabled'}>${icon('plus', 15)}Create character</button>` });
+  },
+
+  appearance: () => shell('Appearance', `
+    <div class="ck-sec">Theme ${info('Only changes how Keep looks for you')}</div>
+    <div class="ck-swatches" role="radiogroup" aria-label="Theme">
+      ${Object.entries(THEMES).map(([k, t]) => `<button class="ck-sw" role="radio" data-theme-pick="${k}" aria-checked="${k === S.theme}">
+        <span class="pv" style="background:${t.vars['--bg-deep']}"><i style="background:${t.vars['--accent']}"></i><b>${icon('check', 12)}</b></span>${t.label}</button>`).join('')}
+    </div>
+    <div class="ck-set"><span class="l">Sort characters by</span>
+      <span class="ck-seg" role="group" aria-label="Sort characters by">
+        <button aria-pressed="${S.sort === 'updatedAt'}" data-sort="updatedAt">Last changed</button>
+        <button aria-pressed="${S.sort === 'name'}" data-sort="name">Name</button></span></div>
+    <div class="ck-set"><span class="l">Dice size</span>
+      <span class="ck-seg tall" role="group" aria-label="Dice size">
+        ${[['Tiny', 12], ['Small', 15], ['Normal', 18], ['Large', 21], ['Huge', 24]].map(([l, s], i) =>
+          `<button class="die" aria-pressed="${S.dice === i + 1}" data-dice="${i + 1}" aria-label="${l}" title="${l}">${icon('die', s)}</button>`).join('')}</span></div>`,
+    { size: 'md' }),
+
+  campaigns: () => {
+    const row = c => {
+      const open = S.campRow?.id === c.id, world = WORLDS.find(w => w.id === c.worldId);
+      return `<div class="ck-row plain${open ? ' open' : ''}${c.status === 'archived' ? ' off' : ''}">
+        <div class="ck-pic" style="color:var(--text-secondary)">${icon('swords', 18)}</div>
+        <div style="min-width:0"><div class="ck-name body">${esc(c.name)}</div>
+          <div class="ck-meta"><span><span class="t">${esc(c.sheetName || 'Any system')}</span></span>
+          ${world ? `<span class="ck-world"><span class="t">${icon('globe', 13)}</span><span class="t">${esc(world.name)}</span></span>` : ''}</div></div>
+        <div class="ck-right">
+          <button class="ck-code" data-copy="${c.joinCode}" title="Copy join code">${c.joinCode}${icon('copy', 14)}</button>
+          <button class="ck-icon-btn ck-dots" data-cmenu="${c.id}" aria-haspopup="menu" aria-label="Actions for ${esc(c.name)}" title="Actions">${icon('dots', 18)}</button>
+        </div>
+        ${open && S.campRow.mode === 'world' ? `<div class="ck-inline"><span>World</span>
+          <span class="ck-checks">${[{ id: null, name: 'None' }, ...WORLDS].map(w => `<button class="ck-check" role="radio" data-setworld="${w.id || ''}" aria-checked="${(c.worldId || null) === w.id}">${icon('check', 14)}${esc(w.name)}</button>`).join('')}</span>
+          <span style="flex:1"></span><button class="ck-ghost" data-cancel>Done</button></div>` : ''}
+        ${open && S.campRow.mode === 'delete' ? `<div class="ck-inline"><span style="flex:1 1 240px">Delete ${esc(c.name)}? Characters in it leave the campaign. Their sheets stay.</span>
+          <button class="ck-ghost" data-cancel>Cancel</button><button class="ck-danger-fill" data-delcamp="${c.id}">Delete campaign</button></div>` : ''}
+      </div>`;
+    };
+    const active = S.camps.filter(c => c.status !== 'archived'), archived = S.camps.filter(c => c.status === 'archived');
+    return shell('Campaigns', `
+      <div class="ck-bar2"><span style="flex:1"></span>${S.campForm ? '' : `<button class="ck-primary" id="camp-new">${icon('plus', 15)}New campaign</button>`}</div>
+      ${S.campForm ? `<div class="ck-form">
+        <label class="ck-field"><input id="camp-name" value="${esc(S.nc.name)}" placeholder="Campaign name" aria-label="Campaign name" autocomplete="off"></label>
+        <label class="ck-field"><select id="camp-sheet" aria-label="System"><option value="">Any system</option>${SHEETS.map(s => `<option value="${s.sheetId}" ${S.nc.sheet === s.sheetId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+        <div class="ck-checks"><span style="color:var(--text-secondary);display:inline-flex;gap:.3rem;align-items:center;margin-right:.25rem">World ${info("Players who join a world's campaign can read that world")}</span>
+          ${[{ id: '', name: 'None' }, ...WORLDS].map(w => `<button class="ck-check" role="radio" data-ncworld="${w.id}" aria-checked="${S.nc.world === w.id}">${icon('check', 14)}${esc(w.name)}</button>`).join('')}</div>
+        <div class="ck-checks"><span style="flex:1"></span><button class="ck-ghost" id="camp-cancel">Cancel</button><button class="ck-primary" id="camp-create">Create campaign</button></div>
+      </div>` : ''}
+      <div class="ck-rows">${active.map(row).join('')}
+        ${active.length === 0 && !S.campForm ? '<div class="ck-quiet">No campaigns yet. Make one, then give players its join code.</div>' : ''}</div>
+      ${archived.length ? `<div class="ck-group-h" style="padding-top:1rem"><button class="ck-disclose" id="camp-arch" aria-expanded="${S.showArchived}">
+        <span class="ck-chev">${'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}</span>Archived <span class="n">${archived.length}</span></button></div>
+        ${S.showArchived ? `<div class="ck-rows">${archived.map(row).join('')}</div>` : ''}` : ''}`, { size: 'md' });
+  },
+
+  join: () => shell('Add to a campaign', `
+    <label class="ck-lbl" for="code">Join code from your GM</label>
+    <label class="ck-field code"><input id="code" value="${esc(S.code)}" placeholder="JQ2YER" maxlength="12" autocomplete="off" spellcheck="false"></label>
+    ${S.joinErr ? `<div class="ck-err" role="alert">${esc(S.joinErr)}</div>` : ''}`,
+    { sub: CHAR.name, foot: `<button class="ck-primary" id="join-go" ${S.code.trim() ? '' : 'disabled'}>Join</button>` }),
+
+  owner: () => {
+    const q = S.ownerFilter.trim().toLowerCase();
+    const list = ASSIGNABLE.filter(u => !q || u.username.toLowerCase().includes(q));
+    return shell('Give to someone else', `
+      ${ASSIGNABLE.length > 6 ? `<label class="ck-field" style="margin:0 .5rem .6rem">${icon('user', 15)}<input id="o-filter" value="${esc(S.ownerFilter)}" placeholder="Find a person" aria-label="Find a person"></label>` : ''}
+      <div class="ck-picks" role="radiogroup" aria-label="New owner">
+        ${list.map(u => `<button class="ck-pick" role="radio" data-owner="${esc(u.username)}" aria-checked="${S.owner === u.username}">
+          <span class="ic letter">${esc(u.username[0].toUpperCase())}</span><span><span class="t">${esc(u.username)}</span>${u.admin ? '<span class="d">Admin</span>' : ''}</span>
+          <span class="tick">${icon('check', 18)}</span></button>`).join('')}
+        ${ASSIGNABLE.length === 0 ? '<div class="ck-quiet">No one to give to yet. An admin can turn on Hand characters to anyone.</div>' : ''}
+      </div>
+      <div class="ck-warn">${icon('warn', 16)}<span>You won't be able to open ${esc(CHAR.name)} after this.</span></div>`,
+    { sub: CHAR.name, foot: `<button class="ck-primary" id="owner-go" ${S.owner ? '' : 'disabled'}>${S.owner ? `Give to ${esc(S.owner)}` : 'Give'}</button>` });
+  },
+
+  status: () => shell(CHAR.status === 'active' ? 'Archive' : 'Change status', `
+    <div class="ck-picks" role="radiogroup" aria-label="Status">
+      ${STATUSES.map(s => `<button class="ck-pick" role="radio" data-status="${s.value}" aria-checked="${S.status === s.value}" ${S.status === s.value ? 'aria-current="true"' : ''}>
+        <span class="ic">${icon(STATUS_ICON[s.value], 18)}</span><span><span class="t">${s.label}</span><span class="d">${s.desc}</span></span>
+        <span class="tick">${icon('check', 18)}</span></button>`).join('')}
+    </div>`, { sub: CHAR.name }),
+
+  share: () => shell('Share', `
+    <div class="ck-segs">
+      <span class="ck-seg" role="group" aria-label="What they can do">
+        <button aria-pressed="${S.perm === 'view'}" data-perm="view">Can view</button>
+        <button aria-pressed="${S.perm === 'edit'}" data-perm="edit">Can edit</button></span>
+      <span class="ck-seg wrap" role="group" aria-label="Link lasts">
+        ${[1, 3, 7, 30, 90].map(d => `<button aria-pressed="${S.days === d}" data-days="${d}">${d} ${d === 1 ? 'day' : 'days'}</button>`).join('')}</span>
+    </div>
+    ${S.newLink ? `<div class="ck-link"><code>${esc(S.newLink)}</code><button class="ck-ghost" data-copylink="${esc(S.newLink)}" style="height:32px">${icon('copy', 14)}Copy</button></div>` : ''}
+    ${S.shares.length ? `<div class="ck-sec" style="padding-top:.5rem">Links that work now</div>
+      <div class="ck-rows">${S.shares.map(s => `<div class="ck-row plain">
+        <div class="ck-pic" style="color:var(--text-secondary)">${icon(s.permission === 'edit' ? 'user' : 'globe', 18)}</div>
+        <div style="min-width:0"><div class="ck-name body">${s.permission === 'edit' ? 'Can edit' : 'Can view'}</div>
+          <div class="ck-meta"><span><span class="t">Ends ${shortDate(s.expiresAt)}</span></span></div></div>
+        <div class="ck-right">
+          <button class="ck-icon-btn" data-copylink="${location.origin}/share/${s.token}" aria-label="Copy link" title="Copy link">${icon('copy', 16)}</button>
+          <button class="ck-icon-btn" data-revoke="${s.token}" aria-label="Turn off link" title="Turn off link">${icon('trash', 16)}</button>
+        </div></div>`).join('')}</div>` : ''}`,
+    { sub: CHAR.name, foot: `<span class="hint">Anyone with the link can ${S.perm === 'edit' ? 'edit' : 'see'} this character.</span><button class="ck-primary" id="share-go">Create link</button>` }),
+};
+
+const render = (focusSel) => {
+  document.getElementById('root').innerHTML = V[dialog]();
+  if (focusSel) { const el = document.querySelector(focusSel); el?.focus(); if (el?.setSelectionRange) el.setSelectionRange(el.value.length, el.value.length); }
+};
+
+// ── Menu (same look and rules as ActionMenu) ──
+let openMenu = null;
+function closeMenu(focus) { if (!openMenu) return; openMenu.el.remove(); if (focus) openMenu.btn.focus(); openMenu = null; }
+function showMenu(btn, items, onPick) {
+  closeMenu();
+  const el = document.createElement('div'); el.className = 'ck-menu'; el.setAttribute('role', 'menu');
+  el.innerHTML = items.map(it => it === '-' ? '<hr>' : `<button role="menuitem" class="${it.danger ? 'danger' : ''}" data-k="${it.k}">${icon(it.i, 15)}${it.label}</button>`).join('');
+  document.body.appendChild(el);
+  const r = btn.getBoundingClientRect(), m = el.getBoundingClientRect(), below = r.bottom + 6 + m.height < innerHeight;
+  el.style.top = (below ? r.bottom + 6 : r.top - 6 - m.height) + 'px';
+  el.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8)) + 'px';
+  openMenu = { el, btn };
+  el.querySelector('button')?.focus({ preventScroll: true });
+  el.addEventListener('click', e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k) { closeMenu(); onPick(k); } });
+}
+document.addEventListener('pointerdown', e => { if (openMenu && !openMenu.el.contains(e.target) && !openMenu.btn.contains(e.target)) closeMenu(); });
+
+// ── Note + Undo ──
+let noteTimer;
+function note(text, undo) {
+  document.querySelector('.ck-note')?.remove(); clearTimeout(noteTimer);
+  const n = document.createElement('div'); n.className = 'ck-note'; n.setAttribute('role', 'status');
+  n.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  document.body.appendChild(n);
+  if (undo) n.querySelector('button').onclick = () => { undo(); n.remove(); };
+  noteTimer = setTimeout(() => n.remove(), undo ? 5000 : Math.max(2000, text.length / 17 * 1000));
+}
+const closed = () => { document.getElementById('root').innerHTML = ''; note('Window closed. Pick another one above to reopen it.'); };
+
+// ── Events ──
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.closest('[data-close]')) return closed();
+  // new
+  const sh = t.closest('[data-sheet]'); if (sh) { S.newSheet = sh.dataset.sheet; return render(); }
+  if (t.closest('#nc-go')) { note(`Created ${S.newName.trim()}`); return closed(); }
+  // appearance
+  const th = t.closest('[data-theme-pick]'); if (th) { S.theme = th.dataset.themePick; applyTheme(S.theme); return render(); }
+  const so = t.closest('[data-sort]'); if (so) { S.sort = so.dataset.sort; return render(); }
+  const di = t.closest('[data-dice]'); if (di) { S.dice = +di.dataset.dice; return render(); }
+  // campaigns
+  if (t.closest('#camp-new')) { S.campForm = true; S.campRow = null; return render('#camp-name'); }
+  if (t.closest('#camp-cancel')) { S.campForm = false; return render(); }
+  const nw = t.closest('[data-ncworld]'); if (nw) { S.nc.world = nw.dataset.ncworld; return render(); }
+  if (t.closest('#camp-create')) {
+    const name = S.nc.name.trim(); if (!name) return document.getElementById('camp-name').focus();
+    S.camps.unshift({ id: 'n' + Date.now(), name, sheetName: SHEETS.find(s => s.sheetId === S.nc.sheet)?.name || null, joinCode: 'R4ND0M', worldId: S.nc.world || null, status: 'active' });
+    S.campForm = false; S.nc = { name: '', sheet: '', world: '' }; render(); return note(`Created ${name}. Give players the code R4ND0M.`);
+  }
+  const cp = t.closest('[data-copy]'); if (cp) return note(`Copied ${cp.dataset.copy}`);
+  const cm = t.closest('[data-cmenu]');
+  if (cm) {
+    if (openMenu?.btn === cm) return closeMenu();
+    const c = S.camps.find(x => x.id === cm.dataset.cmenu), arch = c.status === 'archived';
+    return showMenu(cm, [
+      !arch && { k: 'world', i: 'globe', label: 'Change world' },
+      { k: 'arch', i: arch ? 'restore' : 'box', label: arch ? 'Restore' : 'Archive' },
+      '-', { k: 'del', i: 'trash', label: 'Delete campaign', danger: true },
+    ].filter(Boolean), k => {
+      if (k === 'world' || k === 'del') { S.campRow = { id: c.id, mode: k === 'world' ? 'world' : 'delete' }; return render(); }
+      const prev = c.status; c.status = arch ? 'active' : 'archived'; render();
+      note(arch ? `Restored ${c.name}` : `Archived ${c.name}`, () => { c.status = prev; render(); });
+    });
+  }
+  const sw = t.closest('[data-setworld]');
+  if (sw) { const c = S.camps.find(x => x.id === S.campRow.id); c.worldId = sw.dataset.setworld || null; render(); return note(c.worldId ? `Linked to ${WORLDS.find(w => w.id === c.worldId).name}` : 'Not linked to a world'); }
+  if (t.closest('[data-cancel]')) { S.campRow = null; return render(); }
+  const dc = t.closest('[data-delcamp]'); if (dc) { const c = S.camps.find(x => x.id === dc.dataset.delcamp); S.camps = S.camps.filter(x => x !== c); S.campRow = null; render(); return note(`Deleted ${c.name}`); }
+  if (t.closest('#camp-arch')) { S.showArchived = !S.showArchived; return render(); }
+  // join
+  if (t.closest('#join-go')) {
+    if (S.code.trim().toUpperCase() !== 'JQ2YER') { S.joinErr = 'No campaign has that code. Check it with your GM.'; return render('#code'); }
+    note(`${CHAR.name} joined The Shattered Throne`); return closed();
+  }
+  // owner
+  const ow = t.closest('[data-owner]'); if (ow) { S.owner = ow.dataset.owner; return render(); }
+  if (t.closest('#owner-go')) { note(`${CHAR.name} now belongs to ${S.owner}`); return closed(); }
+  // status
+  const st = t.closest('[data-status]');
+  if (st && st.dataset.status !== S.status) {
+    const prev = S.status; S.status = st.dataset.status; const lbl = STATUSES.find(s => s.value === S.status).label;
+    closed(); return note(`${CHAR.name} is now ${lbl.toLowerCase()}`, () => { S.status = prev; });
+  }
+  // share
+  const pm = t.closest('[data-perm]'); if (pm) { S.perm = pm.dataset.perm; return render(); }
+  const dy = t.closest('[data-days]'); if (dy) { S.days = +dy.dataset.days; return render(); }
+  if (t.closest('#share-go')) {
+    const tok = Math.random().toString(36).slice(2, 12);
+    S.newLink = `${location.origin}/share/${tok}`;
+    S.shares.unshift({ token: tok, permission: S.perm, expiresAt: new Date(Date.now() + S.days * 864e5).toISOString() });
+    render(); return note('Link created and copied');
+  }
+  const cl = t.closest('[data-copylink]'); if (cl) return note('Link copied');
+  const rv = t.closest('[data-revoke]');
+  if (rv) {
+    const i = S.shares.findIndex(s => s.token === rv.dataset.revoke), s = S.shares[i];
+    S.shares.splice(i, 1); if (S.newLink?.endsWith(s.token)) S.newLink = null; render();
+    return note('Link turned off', () => { S.shares.splice(i, 0, s); render(); });
+  }
+});
+document.addEventListener('input', e => {
+  const id = e.target.id;
+  if (id === 'nc-name') { S.newName = e.target.value; document.getElementById('nc-go').disabled = !(S.newName.trim() && S.newSheet); }
+  if (id === 'camp-name') S.nc.name = e.target.value;
+  if (id === 'camp-sheet') S.nc.sheet = e.target.value;
+  if (id === 'code') { S.code = e.target.value.toUpperCase(); e.target.value = S.code; if (S.joinErr) { S.joinErr = ''; render('#code'); } document.getElementById('join-go').disabled = !S.code.trim(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if (openMenu) { e.preventDefault(); return closeMenu(true); }
+    if (S.campRow || S.campForm) { S.campRow = null; S.campForm = false; return render(); }
+    return closed();
+  }
+  if (e.key === 'Enter') {
+    if (e.target.id === 'nc-name') document.getElementById('nc-go')?.click();
+    if (e.target.id === 'camp-name') document.getElementById('camp-create')?.click();
+    if (e.target.id === 'code') document.getElementById('join-go')?.click();
+  }
+  if (openMenu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault(); const b = [...openMenu.el.querySelectorAll('button')];
+    const i = b.indexOf(document.activeElement); b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length].focus();
+  }
+});
+
+window.addEventListener('message', e => {
+  if (e.data?.theme) { applyTheme(e.data.theme); S.theme = e.data.theme; document.querySelector('.backdrop').contentWindow?.postMessage({ theme: e.data.theme }, '*'); if (dialog === 'appearance') render(); }
+  if (e.data?.dialog) { dialog = e.data.dialog; closeMenu(); render(); }
+});
+applyTheme(new URLSearchParams(location.search).get('theme') || 'tavern');
+render(dialog === 'new' ? '#nc-name' : dialog === 'join' ? '#code' : null);
+</script>
+</body>
+</html>

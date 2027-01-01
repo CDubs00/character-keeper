@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-in and Setup v1 (today)</title>
+<!-- Screenshots of the real page in the test copy (Tavern theme). -->
+<style>body { margin: 0; background: #000; } img { display: block; width: 100%; }</style>
+</head>
+<body>
+<img id="shot" alt="Sign-in page today">
+<script type="module">
+import { V1_ID } from './data.js';
+let state = new URLSearchParams(location.search).get('s') || 'signin';
+const show = () => { document.getElementById('shot').src = `v1/${innerWidth <= 600 ? 'phone' : 'desk'}-${V1_ID[state]}.png`; };
+addEventListener('message', e => { if (e.data?.state) { state = e.data.state; show(); } });
+addEventListener('resize', show);
+show();
+</script>
+</body>
+</html>
